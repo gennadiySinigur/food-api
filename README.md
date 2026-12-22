@@ -1,5 +1,7 @@
 # Food API
 
+[![CI](https://github.com/gennadiySinigur/food-api/actions/workflows/ci.yml/badge.svg)](https://github.com/gennadiySinigur/food-api/actions/workflows/ci.yml)
+
 A REST API for storing recipes, built with Spring Boot. It is the backend for [food-app-angular](https://github.com/gennadiySinigur/food-app-angular).
 
 ## Stack
@@ -28,6 +30,14 @@ You need JDK 19 or 21, and Docker or a local MySQL server.
    ```
 
 The API runs on http://localhost:8080. Hibernate creates the tables on the first start.
+
+### Tests
+
+The tests need the MySQL container from step 1.
+
+```bash
+./mvnw verify
+```
 
 ### Configuration
 
