@@ -35,6 +35,7 @@ public class MyRecipe {
     @Column(columnDefinition = "text")
     private String imageAddress;
 
+    @Column(columnDefinition = "text")
     private String instruction;
 
     @ManyToMany(cascade = CascadeType.ALL, fetch = LAZY)
