@@ -46,6 +46,10 @@ public class MyRecipesController {
     ) {
         MyRecipe myRecipe = myRecipeService.updateRecipe(id, updatedRecipe);
 
+        if (myRecipe == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
         return new ResponseEntity<>(myRecipe, HttpStatus.OK);
     }
 
