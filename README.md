@@ -8,7 +8,7 @@ Java 19, Spring Boot 3.0, Spring Data JPA (Hibernate), MySQL, Lombok, Maven
 
 ## Getting started
 
-You need JDK 19 and Docker, or a local MySQL server. JDK 21 does not compile the project with the Lombok version it currently uses.
+You need JDK 19 or 21, and Docker or a local MySQL server.
 
 1. Start MySQL. The API expects it on port 8889:
 
@@ -42,7 +42,7 @@ The base path is `/api/my-recipes`.
 | GET | (base path) | List all recipes | |
 | GET | `/{id}` | Get one recipe | 404 |
 | POST | `/add` | Create a recipe | |
-| PUT | `/{id}/update` | Replace a recipe's fields and ingredients | 200, empty body |
+| PUT | `/{id}/update` | Replace a recipe's fields and ingredients | 404 |
 | DELETE | `/{id}/delete` | Delete a recipe and return it | 200, empty body |
 
 Successful requests return 200.
@@ -81,4 +81,3 @@ src/main/java/com/gennadiysinigur/foodapi/
 
 - There is no authentication, so every client sees and can change all recipes.
 - Request bodies are not validated.
-- `instruction` is limited to 255 characters. Longer text returns a 500 error.
