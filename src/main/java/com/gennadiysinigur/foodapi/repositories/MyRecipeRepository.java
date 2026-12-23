@@ -11,4 +11,6 @@ public interface MyRecipeRepository extends JpaRepository<MyRecipe, UUID> {
     List<MyRecipe> findAllByOwnerIdOrderByCreatedDateDesc(String ownerId);
 
     Optional<MyRecipe> findByIdAndOwnerId(UUID id, String ownerId);
+
+    Optional<MyRecipe> findByOwnerIdAndRequestKey(String ownerId, String requestKey);
 }
