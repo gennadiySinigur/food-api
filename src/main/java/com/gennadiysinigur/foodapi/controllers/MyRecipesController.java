@@ -1,63 +1,75 @@
 package com.gennadiysinigur.foodapi.controllers;
 
-import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.gennadiysinigur.foodapi.web.RecipeRequest;
+import com.gennadiysinigur.foodapi.web.RecipeResponse;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * The signed-in user's own recipes. Every request needs an Auth0 access token;
+ * the owner is the token's subject.
+ *
+ * The old paths (/add, /{id}/update, /{id}/delete) still work.
+ */
 @RestController
 @RequestMapping("/api/my-recipes")
-@CrossOrigin(origins = "http://localhost:4200")
 public class MyRecipesController {
-    @Autowired
-    private MyRecipeService myRecipeService;
+    private final MyRecipeService service;
 
-    @PostMapping("/add")
-    public ResponseEntity<MyRecipe> add(@RequestBody MyRecipe recipe) {
-        myRecipeService.saveRecipe(recipe);
-
-        return new ResponseEntity<>(recipe, HttpStatus.OK);
+    public MyRecipesController(MyRecipeService service) {
+        this.service = service;
     }
 
     @GetMapping
-    public List<MyRecipe> getAll() {
-        return myRecipeService.getAllRecipes();
+    public List<RecipeResponse> list(@AuthenticationPrincipal Jwt user) {
+        return service.list(user.getSubject()).stream().map(RecipeResponse::from).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<MyRecipe> getById(@PathVariable("id")UUID id) {
-        Optional<MyRecipe> myRecipe = Optional.ofNullable(myRecipeService.getRecipeById(id));
-
-        return myRecipe
-                .map(recipe -> new ResponseEntity<>(recipe, HttpStatus.OK))
-                .orElseGet(() -> new ResponseEntity<>(null, HttpStatus.NOT_FOUND));
+    public ResponseEntity<RecipeResponse> get(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+        return service.get(user.getSubject(), id)
+                .map(RecipeResponse::from)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    @PutMapping("/{id}/update")
-    public ResponseEntity<MyRecipe> update(
-            @PathVariable("id") UUID id,
-            @RequestBody MyRecipe updatedRecipe
+    @PostMapping({"", "/add"})
+    public ResponseEntity<RecipeResponse> create(
+            @AuthenticationPrincipal Jwt user,
+            @Valid @RequestBody RecipeRequest request
     ) {
-        MyRecipe myRecipe = myRecipeService.updateRecipe(id, updatedRecipe);
-
-        if (myRecipe == null) {
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
-        }
-
-        return new ResponseEntity<>(myRecipe, HttpStatus.OK);
+        RecipeResponse created = RecipeResponse.from(service.create(user.getSubject(), request));
+        return ResponseEntity
+                .created(ServletUriComponentsBuilder.fromCurrentContextPath()
+                        .path("/api/my-recipes/{id}").buildAndExpand(created.id()).toUri())
+                .body(created);
     }
 
-    @DeleteMapping("/{id}/delete")
-    public ResponseEntity<MyRecipe> delete(@PathVariable("id") UUID id) {
-        MyRecipe recipe = myRecipeService.getRecipeById(id);
-        myRecipeService.deleteRecipe(id);
+    @PutMapping({"/{id}", "/{id}/update"})
+    public ResponseEntity<RecipeResponse> update(
+            @AuthenticationPrincipal Jwt user,
+            @PathVariable UUID id,
+            @Valid @RequestBody RecipeRequest request
+    ) {
+        return service.update(user.getSubject(), id, request)
+                .map(RecipeResponse::from)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
 
-        return new ResponseEntity<>(recipe, HttpStatus.OK);
+    @DeleteMapping({"/{id}", "/{id}/delete"})
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+        return service.delete(user.getSubject(), id)
+                ? ResponseEntity.status(HttpStatus.NO_CONTENT).build()
+                : ResponseEntity.notFound().build();
     }
 }
