@@ -15,6 +15,6 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addMapping("/api/my-recipes/**")
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE")
-                .allowedHeaders("Authorization", "Content-Type");
+                .allowedHeaders("Authorization", "Content-Type", "Idempotency-Key");
     }
 }

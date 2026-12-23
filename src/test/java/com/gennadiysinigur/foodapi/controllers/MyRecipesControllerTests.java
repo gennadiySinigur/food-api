@@ -158,4 +158,40 @@ class MyRecipesControllerTests {
     void malformedIdIs404() throws Exception {
         mvc.perform(get("/api/my-recipes/{id}", "not-a-uuid").with(ANA)).andExpect(status().isNotFound());
     }
+
+    @Test
+    void retryWithSameIdempotencyKeyDoesNotDuplicate() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String first = mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String second = mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE.replace("Omelette", "Fluffy omelette")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Fluffy omelette"))
+                .andReturn().getResponse().getContentAsString();
+
+        String id = com.jayway.jsonpath.JsonPath.read(first, "$.id");
+        org.junit.jupiter.api.Assertions.assertEquals(id, com.jayway.jsonpath.JsonPath.read(second, "$.id"));
+        mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(1)));
+    }
+
+    @Test
+    void idempotencyKeysArePerUser() throws Exception {
+        String key = UUID.randomUUID().toString();
+        for (RequestPostProcessor user : new RequestPostProcessor[]{ANA, BOB}) {
+            mvc.perform(post("/api/my-recipes").with(user).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
+                    .andExpect(status().isCreated());
+        }
+        mvc.perform(get("/api/my-recipes").with(BOB)).andExpect(jsonPath("$", hasSize(1)));
+    }
+
+    @Test
+    void createWithoutKeyStillMakesNewRecipes() throws Exception {
+        create(ANA);
+        create(ANA);
+        mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(2)));
+    }
 }

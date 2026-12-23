@@ -20,7 +20,10 @@ import java.util.UUID;
  * they were entered in.
  */
 @Entity
-@Table(indexes = @Index(name = "idx_my_recipe_owner", columnList = "ownerId"))
+@Table(
+        indexes = @Index(name = "idx_my_recipe_owner", columnList = "ownerId"),
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_my_recipe_owner_request", columnNames = {"ownerId", "requestKey"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -35,6 +38,13 @@ public class MyRecipe {
     /** Auth0 user id (the token's "sub"). Recipes created before owners existed have none. */
     @Column(length = 128)
     private String ownerId;
+
+    /**
+     * The Idempotency-Key the recipe was created with, if any. A repeated
+     * create with the same key returns this recipe instead of a copy.
+     */
+    @Column(length = 64)
+    private String requestKey;
 
     private String title;
 
