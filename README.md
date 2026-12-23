@@ -6,19 +6,19 @@ A REST API for storing recipes, built with Spring Boot. It is the backend for [f
 
 ## Stack
 
-Java 19, Spring Boot 3.0, Spring Data JPA (Hibernate), MySQL, Lombok, Maven
+Java 19, Spring Boot 3.0, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
 
 ## Getting started
 
-You need JDK 19 or 21, and Docker or a local MySQL server.
+You need JDK 19 or 21, and Docker or a local PostgreSQL server.
 
-1. Start MySQL. The API expects it on port 8889:
+1. Start PostgreSQL. The API expects it on port 5432:
 
    ```bash
    docker run -d --name food-db \
-     -e MYSQL_ROOT_PASSWORD=root \
-     -e MYSQL_DATABASE=food_app_database \
-     -p 8889:3306 mysql:8
+     -e POSTGRES_PASSWORD=postgres \
+     -e POSTGRES_DB=food_app_database \
+     -p 5432:5432 postgres:16
    ```
 
 2. Start the API:
@@ -33,7 +33,7 @@ The API runs on http://localhost:8080. Hibernate creates the tables on the first
 
 ### Tests
 
-The tests need the MySQL container from step 1.
+The tests need the PostgreSQL container from step 1.
 
 ```bash
 ./mvnw verify
@@ -41,7 +41,25 @@ The tests need the MySQL container from step 1.
 
 ### Configuration
 
-Connection settings are in `src/main/resources/application.properties`. Set the `MYSQL_HOST` environment variable to use a database on another host. The default credentials are for local development only.
+Settings are in `src/main/resources/application.properties`. Each one reads an environment variable and falls back to a local development default.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/food_app_database` | JDBC URL of the database |
+| `DB_USERNAME` | `postgres` | Database user |
+| `DB_PASSWORD` | `postgres` | Database password |
+| `PORT` | `8080` | HTTP port |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:4200` | Comma-separated origins allowed to call the API directly |
+
+## Deploy for free
+
+The API runs as a Docker image, so any host that builds from a `Dockerfile` works. One free setup:
+
+1. **Database, [Neon](https://neon.com):** create a project and copy its connection details. Use them as `DB_URL=jdbc:postgresql://<host>/<database>?sslmode=require`, `DB_USERNAME` and `DB_PASSWORD`. Hibernate creates the tables on the first start.
+2. **API, [Render](https://render.com):** create a Web Service from this repository with the Docker runtime and the Free instance type, then add the three `DB_*` variables. Render sets `PORT` itself.
+3. **Frontend:** deploy [food-app-angular](https://github.com/gennadiySinigur/food-app-angular) and point its `/api` rewrite at the Render URL. The browser then calls the API on the frontend's own domain, so CORS settings are not needed. To call the API directly from another origin, add that origin to `CORS_ALLOWED_ORIGINS`.
+
+A free Render service stops after 15 minutes without requests, and the first request after that waits about a minute while it starts again.
 
 ## Endpoints
 
@@ -80,7 +98,7 @@ The response is the saved recipe with a generated UUID, `createdDate` and `lastU
 
 ```
 src/main/java/com/gennadiysinigur/foodapi/
-  configs/        CORS settings (allows http://localhost:4200)
+  configs/        CORS settings (origins from CORS_ALLOWED_ORIGINS)
   controllers/    REST endpoints
   services/       recipe logic
   repositories/   Spring Data repository
