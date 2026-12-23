@@ -49,7 +49,8 @@ public class MyRecipesController {
     /**
      * A client that may retry (say, after a timeout while the server was
      * waking up) sends the same Idempotency-Key each time; the first request
-     * creates the recipe and the rest get it back with 200 instead of a copy.
+     * creates the recipe, and a repeat updates that recipe with what it sent
+     * and returns it with 200 instead of making a copy.
      */
     @PostMapping({"", "/add"})
     public ResponseEntity<RecipeResponse> create(
@@ -61,7 +62,11 @@ public class MyRecipesController {
         String key = validKey(idempotencyKey);
         Optional<MyRecipe> earlier = service.findCreated(owner, key);
         if (earlier.isPresent()) {
-            return ResponseEntity.ok(RecipeResponse.from(earlier.get()));
+            // The user may have edited the form before retrying: keep what they sent last.
+            return service.update(owner, earlier.get().getId(), request)
+                    .map(RecipeResponse::from)
+                    .map(ResponseEntity::ok)
+                    .orElseThrow();
         }
         MyRecipe recipe;
         try {

@@ -167,8 +167,9 @@ class MyRecipesControllerTests {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         String second = mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
-                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
+                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE.replace("Omelette", "Fluffy omelette")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Fluffy omelette"))
                 .andReturn().getResponse().getContentAsString();
 
         String id = com.jayway.jsonpath.JsonPath.read(first, "$.id");
