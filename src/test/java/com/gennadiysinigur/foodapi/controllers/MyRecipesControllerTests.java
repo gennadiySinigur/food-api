@@ -3,6 +3,7 @@ package com.gennadiysinigur.foodapi.controllers;
 import com.gennadiysinigur.foodapi.TestDatabase;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -10,13 +11,25 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.hasKey;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -205,5 +218,178 @@ class MyRecipesControllerTests {
         create(ANA);
         create(ANA);
         mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(2)));
+    }
+
+    /** What two devices do: both read the recipe, both change it. */
+    @Nested
+    class EditedInTwoPlaces {
+        @Test
+        void secondEditFromTheSameVersionIsRefused() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+
+            put(id, recipe("From the phone", "Eggs", "Whisk."), 0).andExpect(status().isOk());
+            put(id, recipe("From the laptop", "Milk", "Pour."), 0)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.current.title").value("From the phone"))
+                    .andExpect(jsonPath("$.current.ingredients[0].name").value("Eggs"))
+                    .andExpect(jsonPath("$.current.steps[0]").value("Whisk."))
+                    .andExpect(jsonPath("$.current.version").value(1));
+
+            stored(id).andExpect(jsonPath("$.title").value("From the phone"));
+        }
+
+        @Test
+        void editFromTheCurrentVersionIsSaved() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+
+            put(id, recipe("First", "Eggs", "Whisk."), 0).andExpect(jsonPath("$.version").value(1));
+            put(id, recipe("Second", "Eggs", "Whisk."), 1)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(2));
+        }
+
+        @Test
+        void changingOnlyIngredientsOrOnlyStepsRaisesTheVersion() throws Exception {
+            String before = created(null, 0);
+            Object id = read(before, "$.id");
+
+            String after = put(id, recipe("Omelette", "Milk", "Whisk."), 0)
+                    .andExpect(jsonPath("$.version").value(1))
+                    .andReturn().getResponse().getContentAsString();
+            assertNotEquals((Object) read(before, "$.lastUpdatedDate"), read(after, "$.lastUpdatedDate"));
+            put(id, recipe("Omelette", "Milk", "Fold."), 1).andExpect(jsonPath("$.version").value(2));
+            put(id, recipe("Omelette", "Milk", "Whisk."), 1).andExpect(status().isConflict());
+        }
+
+        /** The first answer was lost, so the client asks again with the version it knows. */
+        @Test
+        void repeatingASavedEditIsNotAConflict() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+            String edit = recipe("Cheese omelette", "Cheese", "Grate.");
+
+            put(id, edit, 0).andExpect(status().isOk());
+            put(id, edit, 0)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(1));
+        }
+
+        @Test
+        void editWithoutAVersionStillReplacesWhateverIsThere() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+
+            put(id, recipe("New site", "Eggs", "Whisk."), 0).andExpect(status().isOk());
+            put(id, recipe("Old tab", "Milk", "Pour."), null)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Old tab"));
+            put(id, recipe("New site again", "Eggs", "Whisk."), 1).andExpect(status().isConflict());
+        }
+
+        @Test
+        void repeatedCreateDoesNotReplaceALaterEdit() throws Exception {
+            String key = UUID.randomUUID().toString();
+            Object id = read(created(key, 0), "$.id");
+            put(id, recipe("From the phone", "Eggs", "Whisk."), 0).andExpect(status().isOk());
+
+            create(key, recipe("Omelette with milk", "Milk", "Pour."), 0)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.current.id").value(id))
+                    .andExpect(jsonPath("$.current.title").value("From the phone"));
+            create(key, recipe("Omelette with milk", "Milk", "Pour."), 1)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(2));
+        }
+
+        @Test
+        void repeatedCreateUpdatesAnUntouchedRecipe() throws Exception {
+            String key = UUID.randomUUID().toString();
+            created(key, 0);
+
+            create(key, recipe("Fluffy omelette", "Eggs", "Whisk."), 0)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Fluffy omelette"));
+            // Old tabs send no version.
+            create(key, recipe("Fluffier omelette", "Eggs", "Whisk."), null)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Fluffier omelette"));
+        }
+
+        @Test
+        void simultaneousEditsFromTheSameVersionSaveOnlyOne() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+            List<Integer> answers = atOnce(8, n -> put(id, recipe("Edit " + n, "Eggs " + n, "Whisk."), 0)
+                    .andReturn().getResponse().getStatus());
+
+            assertEquals(1, answers.stream().filter(s -> s == 200).count(), answers.toString());
+            assertEquals(7, answers.stream().filter(s -> s == 409).count(), answers.toString());
+            stored(id).andExpect(jsonPath("$.version").value(1));
+        }
+
+        @Test
+        void simultaneousEditsWithoutAVersionAllSucceed() throws Exception {
+            Object id = read(created(null, 0), "$.id");
+            List<Integer> answers = atOnce(8, n -> put(id, recipe("Edit " + n, "Eggs " + n, "Whisk."), null)
+                    .andReturn().getResponse().getStatus());
+
+            assertEquals(List.of(200), answers.stream().distinct().toList());
+            stored(id).andExpect(jsonPath("$.ingredients", hasSize(1)));
+        }
+
+        private String created(String key, Integer version) throws Exception {
+            return create(key, recipe("Omelette", "Eggs", "Whisk."), version)
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.version").value(0))
+                    .andReturn().getResponse().getContentAsString();
+        }
+
+        private ResultActions create(String key, String recipe, Integer version) throws Exception {
+            var request = post("/api/my-recipes").with(ANA)
+                    .contentType(MediaType.APPLICATION_JSON).content(withVersion(recipe, version));
+            return mvc.perform(key == null ? request : request.header("Idempotency-Key", key));
+        }
+
+        private ResultActions put(Object id, String recipe, Integer version) throws Exception {
+            return mvc.perform(MockMvcRequestBuilders.put("/api/my-recipes/{id}", id).with(ANA)
+                    .contentType(MediaType.APPLICATION_JSON).content(withVersion(recipe, version)));
+        }
+
+        private ResultActions stored(Object id) throws Exception {
+            return mvc.perform(get("/api/my-recipes/{id}", id).with(ANA)).andExpect(status().isOk());
+        }
+
+        private static String recipe(String title, String ingredient, String step) {
+            return """
+                    {"title": "%s", "ingredients": [{"name": "%s"}], "steps": ["%s"]}
+                    """.formatted(title, ingredient, step);
+        }
+
+        private static String withVersion(String recipe, Integer version) {
+            return version == null ? recipe : recipe.replaceFirst("\\{", "{\"version\": " + version + ", ");
+        }
+
+        private static Object read(String json, String path) {
+            return com.jayway.jsonpath.JsonPath.read(json, path);
+        }
+
+        private static List<Integer> atOnce(int count, Request request) throws Exception {
+            CountDownLatch start = new CountDownLatch(1);
+            try (ExecutorService threads = Executors.newFixedThreadPool(count)) {
+                List<Future<Integer>> answers = IntStream.range(0, count)
+                        .mapToObj(n -> threads.submit(() -> {
+                            start.await();
+                            return request.send(n);
+                        }))
+                        .toList();
+                start.countDown();
+                List<Integer> statuses = new ArrayList<>();
+                for (Future<Integer> answer : answers) {
+                    statuses.add(answer.get(30, TimeUnit.SECONDS));
+                }
+                return statuses;
+            }
+        }
+
+        private interface Request {
+            int send(int n) throws Exception;
+        }
     }
 }

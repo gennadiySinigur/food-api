@@ -50,7 +50,9 @@ public class MyRecipesController {
      * A client that may retry (say, after a timeout while the server was
      * waking up) sends the same Idempotency-Key each time; the first request
      * creates the recipe, and a repeat updates that recipe with what it sent
-     * and returns it with 200 instead of making a copy.
+     * and returns it with 200 instead of making a copy. If the repeat carries
+     * a version (0 is the recipe as created), a recipe edited elsewhere since
+     * is not overwritten, see {@link #update}.
      */
     @PostMapping({"", "/add"})
     public ResponseEntity<RecipeResponse> create(
@@ -60,13 +62,10 @@ public class MyRecipesController {
     ) {
         String owner = user.getSubject();
         String key = validKey(idempotencyKey);
-        Optional<MyRecipe> earlier = service.findCreated(owner, key);
+        // The user may have edited the form before retrying: keep what they sent last.
+        Optional<MyRecipe> earlier = service.updateCreated(owner, key, request);
         if (earlier.isPresent()) {
-            // The user may have edited the form before retrying: keep what they sent last.
-            return service.update(owner, earlier.get().getId(), request)
-                    .map(RecipeResponse::from)
-                    .map(ResponseEntity::ok)
-                    .orElseThrow();
+            return ResponseEntity.ok(RecipeResponse.from(earlier.get()));
         }
         MyRecipe recipe;
         try {
@@ -92,6 +91,12 @@ public class MyRecipesController {
 
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9-]{8,64}");
 
+    /**
+     * Replaces the recipe. An edit made from an outdated version answers 409
+     * with the stored recipe in {@code current}, unless the stored recipe
+     * already is what the edit asks for: then it is a repeat whose first
+     * answer was lost. An edit without a version always replaces.
+     */
     @PutMapping({"/{id}", "/{id}/update"})
     public ResponseEntity<RecipeResponse> update(
             @AuthenticationPrincipal Jwt user,

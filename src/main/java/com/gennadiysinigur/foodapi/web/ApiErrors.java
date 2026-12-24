@@ -12,7 +12,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Validation errors as RFC 7807 problem details, with one message per field. */
+/** Errors as RFC 7807 problem details; validation errors have one message per field. */
 @RestControllerAdvice
 public class ApiErrors {
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -23,6 +23,15 @@ public class ApiErrors {
         }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "The recipe is not valid.");
         problem.setProperty("errors", errors);
+        return problem;
+    }
+
+    /** The client needs the stored recipe to let the user choose, so it comes along as {@code current}. */
+    @ExceptionHandler(RecipeChangedException.class)
+    public ProblemDetail changed(RecipeChangedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT, "The recipe has changed since the version this edit was made from.");
+        problem.setProperty("current", ex.getCurrent());
         return problem;
     }
 

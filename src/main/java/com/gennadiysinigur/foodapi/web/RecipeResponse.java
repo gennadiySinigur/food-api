@@ -15,7 +15,8 @@ public record RecipeResponse(
         List<RecipeRequest.IngredientDto> ingredients,
         List<String> steps,
         LocalDateTime createdDate,
-        LocalDateTime lastUpdatedDate
+        LocalDateTime lastUpdatedDate,
+        long version
 ) {
     public static RecipeResponse from(MyRecipe recipe) {
         return new RecipeResponse(
@@ -28,7 +29,8 @@ public record RecipeResponse(
                         .toList(),
                 steps(recipe),
                 recipe.getCreatedDate(),
-                recipe.getLastUpdatedDate()
+                recipe.getLastUpdatedDate(),
+                recipe.getVersion()
         );
     }
 
