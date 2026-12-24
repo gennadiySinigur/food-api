@@ -1,6 +1,7 @@
 package com.gennadiysinigur.foodapi.repositories;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
+import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -10,7 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface MyRecipeRepository extends JpaRepository<MyRecipe, UUID> {
-    List<MyRecipe> findAllByOwnerIdOrderByCreatedDateDesc(String ownerId);
+    List<RecipeSummary> findAllByOwnerIdOrderByCreatedDateDesc(String ownerId);
 
     Optional<MyRecipe> findByIdAndOwnerId(UUID id, String ownerId);
 

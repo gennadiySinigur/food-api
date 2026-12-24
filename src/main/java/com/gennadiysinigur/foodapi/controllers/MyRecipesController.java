@@ -4,6 +4,7 @@ import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
+import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import jakarta.validation.Valid;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -34,8 +35,8 @@ public class MyRecipesController {
     }
 
     @GetMapping
-    public List<RecipeResponse> list(@AuthenticationPrincipal Jwt user) {
-        return service.list(user.getSubject()).stream().map(RecipeResponse::from).toList();
+    public List<RecipeSummary> list(@AuthenticationPrincipal Jwt user) {
+        return service.list(user.getSubject());
     }
 
     @GetMapping("/{id}")

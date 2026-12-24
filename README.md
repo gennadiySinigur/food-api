@@ -97,6 +97,14 @@ The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 
 A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link. An invalid body answers 400 with one message per field in `errors`.
 
+### The list is short
+
+`GET /api/my-recipes` answers only what a list of recipes shows. For ingredients, steps, dates and `version`, get the recipe by its id.
+
+```json
+[{ "id": "...", "title": "Omelette", "category": "Breakfast", "imageAddress": "https://example.com/omelette.jpg" }]
+```
+
 ### Edits from two places
 
 Every recipe has a `version`: 0 when it is created, one more after each change. Send the version you started from in the body of a PUT. If the recipe has changed since, nothing is saved and the answer is 409 with the stored recipe in `current`:
