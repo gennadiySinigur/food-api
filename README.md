@@ -6,11 +6,11 @@ A REST API for storing recipes, built with Spring Boot. It is the backend for [f
 
 ## Stack
 
-Java 19, Spring Boot 4.2, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
+Java 25, Spring Boot 4.2, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
 
 ## Getting started
 
-You need JDK 19 or 21, and Docker or a local PostgreSQL server.
+You need JDK 25, and Docker or a local PostgreSQL server.
 
 1. Start PostgreSQL. The API expects it on port 5432:
 
