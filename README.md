@@ -6,7 +6,7 @@ A REST API for storing recipes, built with Spring Boot. It is the backend for [f
 
 ## Stack
 
-Java 25, Spring Boot 4.2, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
+Java 25, Spring Boot 4.2, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), Flyway, PostgreSQL, Lombok, Maven
 
 ## Getting started
 
@@ -18,7 +18,7 @@ You need JDK 25, and Docker or a local PostgreSQL server.
    docker run -d --name food-db \
      -e POSTGRES_PASSWORD=postgres \
      -e POSTGRES_DB=food_app_database \
-     -p 5432:5432 postgres:16
+     -p 5432:5432 postgres:18
    ```
 
 2. Start the API:
@@ -29,11 +29,11 @@ You need JDK 25, and Docker or a local PostgreSQL server.
    ./mvnw spring-boot:run
    ```
 
-The API runs on http://localhost:8080. Hibernate creates the tables on the first start.
+The API runs on http://localhost:8080. Flyway creates the tables on the first start.
 
 ### Tests
 
-The tests use an in-memory H2 database and fake tokens, so they need neither PostgreSQL nor Auth0.
+The tests start their own PostgreSQL 18 container and use fake tokens. They need Docker running, but not your local database or Auth0.
 
 ```bash
 ./mvnw verify
@@ -63,11 +63,21 @@ In Auth0, create an API (Applications → APIs) whose identifier equals `AUTH0_A
 
 The API runs as a Docker image, so any host that builds from a `Dockerfile` works. One free setup:
 
-1. **Database, [Neon](https://neon.com):** create a project and copy its connection details. Use them as `DB_URL=jdbc:postgresql://<host>/<database>?sslmode=require`, `DB_USERNAME` and `DB_PASSWORD`. Hibernate creates the tables on the first start.
+1. **Database, [Neon](https://neon.com):** create a project and copy its connection details. Use them as `DB_URL=jdbc:postgresql://<host>/<database>?sslmode=require`, `DB_USERNAME` and `DB_PASSWORD`. Flyway creates the tables on the first start.
 2. **API, [Render](https://render.com):** create a Web Service from this repository with the Docker runtime and the Free instance type, then add the three `DB_*` variables. Render sets `PORT` itself.
 3. **Frontend:** deploy [food-app-angular](https://github.com/gennadiySinigur/food-app-angular) and point its `/api` rewrite at the Render URL. The browser then calls the API on the frontend's own domain, so CORS settings are not needed. To call the API directly from another origin, add that origin to `CORS_ALLOWED_ORIGINS`.
 
 A free Render service stops after 15 minutes without requests, and the first request after that waits about a minute while it starts again.
+
+## Database schema
+
+Flyway owns the schema. At startup it runs the scripts in `src/main/resources/db/migration` that the database has not had yet, and records them in the `flyway_schema_history` table. Hibernate changes nothing; it only checks that the tables and columns the entities need are there, and the app does not start if they are not.
+
+To change the schema, add a script with the next number, such as `V2__add_servings.sql`, and change the entity in the same commit. Never edit a script that has already run somewhere: Flyway compares checksums and refuses to start.
+
+During a deploy the old version still runs on the new schema for a while, and a rollback puts it back there. So first add what the new code needs, and remove what the old code used only in a later release.
+
+`V1__baseline.sql` is the schema Hibernate had built before Flyway. A database from that time has tables but no history, so Flyway marks it as version 1 without running the script.
 
 ## Endpoints
 
@@ -116,6 +126,8 @@ src/main/java/com/gennadiysinigur/foodapi/
   services/       recipe logic, always scoped to the owner
   repositories/   Spring Data repository
   models/         MyRecipe entity with ordered ingredient lines and steps
+src/main/resources/db/migration/
+                  Flyway scripts that build the schema
 ```
 
 ## Notes on existing data

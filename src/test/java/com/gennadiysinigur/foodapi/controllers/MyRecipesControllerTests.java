@@ -1,11 +1,13 @@
 package com.gennadiysinigur.foodapi.controllers;
 
+import com.gennadiysinigur.foodapi.TestDatabase;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -19,8 +21,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** End to end through security, validation and the database (H2). */
+/** End to end through security, validation and the database. */
 @SpringBootTest
+@ImportTestcontainers(TestDatabase.class)
 @AutoConfigureMockMvc
 class MyRecipesControllerTests {
     private static final RequestPostProcessor ANA = jwt().jwt(j -> j.subject("auth0|ana"));
