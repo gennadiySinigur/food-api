@@ -132,6 +132,4 @@ src/main/resources/db/migration/
 
 ## Notes on existing data
 
-- Recipes saved before owners existed have no owner, so no user sees them.
-- Their ingredients stay in the old `ingredient` and `my_recipe_ingredients` tables, which the app no longer reads. Nothing is deleted.
-- Their free-text `instruction` is shown as steps, split by line.
+Recipes from before steps were a list keep their method as free text in `instruction`. The API shows it as steps, split by line.
