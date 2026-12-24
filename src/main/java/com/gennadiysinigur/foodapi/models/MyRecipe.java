@@ -33,8 +33,8 @@ public class MyRecipe {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     private UUID id;
 
-    /** Auth0 user id (the token's "sub"). Recipes created before owners existed have none. */
-    @Column(length = 128)
+    /** Auth0 user id (the token's "sub"). */
+    @Column(nullable = false, length = 128)
     private String ownerId;
 
     /**
@@ -44,6 +44,7 @@ public class MyRecipe {
     @Column(length = 64)
     private String requestKey;
 
+    @Column(nullable = false)
     private String title;
 
     private String category;
