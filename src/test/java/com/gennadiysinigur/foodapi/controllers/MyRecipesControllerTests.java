@@ -2,6 +2,9 @@ package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.TestDatabase;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +30,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.hasKey;
@@ -218,6 +224,64 @@ class MyRecipesControllerTests {
         create(ANA);
         create(ANA);
         mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(2)));
+    }
+
+    /** The list carries only what the site shows in it; the whole recipe comes from its own address. */
+    @Nested
+    class ListOfRecipes {
+        @Autowired
+        private EntityManagerFactory entityManagerFactory;
+
+        @Test
+        void takesOneQueryHoweverManyRecipesThereAre() throws Exception {
+            Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+            List<Long> queries = new ArrayList<>();
+            for (int count : new int[]{0, 1, 5}) {
+                while (repository.count() < count) {
+                    create(ANA);
+                }
+                statistics.setStatisticsEnabled(true);
+                statistics.clear();
+                try {
+                    list(ANA).andExpect(jsonPath("$", hasSize(count)));
+                    queries.add(statistics.getPrepareStatementCount());
+                } finally {
+                    statistics.setStatisticsEnabled(false);
+                }
+            }
+
+            assertEquals(List.of(1L, 1L, 1L), queries, "queries for 0, 1 and 5 recipes");
+        }
+
+        @Test
+        void carriesOnlyWhatTheListShows() throws Exception {
+            String id = create(ANA);
+
+            String body = list(ANA)
+                    .andExpect(jsonPath("$[0].id").value(id))
+                    .andExpect(jsonPath("$[0].title").value("Omelette"))
+                    .andExpect(jsonPath("$[0].category").value("Breakfast"))
+                    .andExpect(jsonPath("$[0].imageAddress").value("https://example.com/omelette.jpg"))
+                    .andReturn().getResponse().getContentAsString();
+
+            Map<String, Object> first = com.jayway.jsonpath.JsonPath.read(body, "$[0]");
+            assertEquals(Set.of("id", "title", "category", "imageAddress"), first.keySet());
+        }
+
+        @Test
+        void isNewestFirstAndHoldsOnlyTheUsersOwn() throws Exception {
+            String first = create(ANA);
+            String second = create(ANA);
+            String bobs = create(BOB);
+            String third = create(ANA);
+
+            list(ANA).andExpect(jsonPath("$[*].id", contains(third, second, first)));
+            list(BOB).andExpect(jsonPath("$[*].id", contains(bobs)));
+        }
+
+        private ResultActions list(RequestPostProcessor user) throws Exception {
+            return mvc.perform(get("/api/my-recipes").with(user)).andExpect(status().isOk());
+        }
     }
 
     /** What two devices do: both read the recipe, both change it. */

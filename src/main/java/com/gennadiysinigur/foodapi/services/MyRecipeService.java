@@ -6,6 +6,7 @@ import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
 import com.gennadiysinigur.foodapi.web.RecipeChangedException;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
+import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +29,7 @@ public class MyRecipeService {
     }
 
     @Transactional(readOnly = true)
-    public List<MyRecipe> list(String ownerId) {
+    public List<RecipeSummary> list(String ownerId) {
         return repository.findAllByOwnerIdOrderByCreatedDateDesc(ownerId);
     }
 
