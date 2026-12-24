@@ -2,62 +2,112 @@ package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.gennadiysinigur.foodapi.web.RecipeRequest;
+import com.gennadiysinigur.foodapi.web.RecipeResponse;
+import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
+/**
+ * The signed-in user's own recipes. Every request needs an Auth0 access token;
+ * the owner is the token's subject.
+ *
+ * The old paths (/add, /{id}/update, /{id}/delete) still work.
+ */
 @RestController
 @RequestMapping("/api/my-recipes")
-@CrossOrigin(origins = "http://localhost:4200")
 public class MyRecipesController {
-    @Autowired
-    private MyRecipeService myRecipeService;
+    private final MyRecipeService service;
 
-    @PostMapping("/add")
-    public ResponseEntity<MyRecipe> add(@RequestBody MyRecipe recipe) {
-        myRecipeService.saveRecipe(recipe);
-
-        return new ResponseEntity<>(recipe, HttpStatus.OK);
+    public MyRecipesController(MyRecipeService service) {
+        this.service = service;
     }
 
     @GetMapping
-    public List<MyRecipe> getAll() {
-        return myRecipeService.getAllRecipes();
+    public List<RecipeResponse> list(@AuthenticationPrincipal Jwt user) {
+        return service.list(user.getSubject()).stream().map(RecipeResponse::from).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<MyRecipe> getById(@PathVariable("id")UUID id) {
-        Optional<MyRecipe> myRecipe = Optional.ofNullable(myRecipeService.getRecipeById(id));
-
-        return myRecipe
-                .map(recipe -> new ResponseEntity<>(recipe, HttpStatus.OK))
-                .orElseGet(() -> new ResponseEntity<>(null, HttpStatus.NOT_FOUND));
+    public ResponseEntity<RecipeResponse> get(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+        return service.get(user.getSubject(), id)
+                .map(RecipeResponse::from)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    @PutMapping("/{id}/update")
-    public ResponseEntity<MyRecipe> update(
-            @PathVariable("id") UUID id,
-            @RequestBody MyRecipe updatedRecipe
+    /**
+     * A client that may retry (say, after a timeout while the server was
+     * waking up) sends the same Idempotency-Key each time; the first request
+     * creates the recipe, and a repeat updates that recipe with what it sent
+     * and returns it with 200 instead of making a copy.
+     */
+    @PostMapping({"", "/add"})
+    public ResponseEntity<RecipeResponse> create(
+            @AuthenticationPrincipal Jwt user,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody RecipeRequest request
     ) {
-        MyRecipe myRecipe = myRecipeService.updateRecipe(id, updatedRecipe);
-
-        if (myRecipe == null) {
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        String owner = user.getSubject();
+        String key = validKey(idempotencyKey);
+        Optional<MyRecipe> earlier = service.findCreated(owner, key);
+        if (earlier.isPresent()) {
+            // The user may have edited the form before retrying: keep what they sent last.
+            return service.update(owner, earlier.get().getId(), request)
+                    .map(RecipeResponse::from)
+                    .map(ResponseEntity::ok)
+                    .orElseThrow();
         }
-
-        return new ResponseEntity<>(myRecipe, HttpStatus.OK);
+        MyRecipe recipe;
+        try {
+            recipe = service.create(owner, request, key);
+        } catch (DataIntegrityViolationException race) {
+            // The same key arrived twice at once; the other request won.
+            return service.findCreated(owner, key)
+                    .map(RecipeResponse::from)
+                    .map(ResponseEntity::ok)
+                    .orElseThrow(() -> race);
+        }
+        RecipeResponse created = RecipeResponse.from(recipe);
+        return ResponseEntity
+                .created(ServletUriComponentsBuilder.fromCurrentContextPath()
+                        .path("/api/my-recipes/{id}").buildAndExpand(created.id()).toUri())
+                .body(created);
     }
 
-    @DeleteMapping("/{id}/delete")
-    public ResponseEntity<MyRecipe> delete(@PathVariable("id") UUID id) {
-        MyRecipe recipe = myRecipeService.getRecipeById(id);
-        myRecipeService.deleteRecipe(id);
+    /** Keys are short opaque tokens such as UUIDs; anything else is ignored. */
+    private static String validKey(String key) {
+        return key != null && KEY.matcher(key).matches() ? key : null;
+    }
 
-        return new ResponseEntity<>(recipe, HttpStatus.OK);
+    private static final Pattern KEY = Pattern.compile("[A-Za-z0-9-]{8,64}");
+
+    @PutMapping({"/{id}", "/{id}/update"})
+    public ResponseEntity<RecipeResponse> update(
+            @AuthenticationPrincipal Jwt user,
+            @PathVariable UUID id,
+            @Valid @RequestBody RecipeRequest request
+    ) {
+        return service.update(user.getSubject(), id, request)
+                .map(RecipeResponse::from)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @DeleteMapping({"/{id}", "/{id}/delete"})
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+        return service.delete(user.getSubject(), id)
+                ? ResponseEntity.status(HttpStatus.NO_CONTENT).build()
+                : ResponseEntity.notFound().build();
     }
 }

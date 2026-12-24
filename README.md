@@ -6,7 +6,7 @@ A REST API for storing recipes, built with Spring Boot. It is the backend for [f
 
 ## Stack
 
-Java 19, Spring Boot 3.0, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
+Java 19, Spring Boot 3.0, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
 
 ## Getting started
 
@@ -33,7 +33,7 @@ The API runs on http://localhost:8080. Hibernate creates the tables on the first
 
 ### Tests
 
-The tests need the PostgreSQL container from step 1.
+The tests use an in-memory H2 database and fake tokens, so they need neither PostgreSQL nor Auth0.
 
 ```bash
 ./mvnw verify
@@ -50,6 +50,14 @@ Settings are in `src/main/resources/application.properties`. Each one reads an e
 | `DB_PASSWORD` | `postgres` | Database password |
 | `PORT` | `8080` | HTTP port |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:4200` | Comma-separated origins allowed to call the API directly |
+| `AUTH0_ISSUER` | `https://dev-cr3yhps5x3dkfvni.us.auth0.com/` | Auth0 tenant that issues the tokens |
+| `AUTH0_AUDIENCE` | `https://food-api` | Identifier of the Auth0 API that tokens must be issued for |
+
+### Auth0
+
+Every request to `/api/**` needs an Auth0 access token in `Authorization: Bearer <token>`. The API checks the token's signature (keys from the tenant's JWKS), issuer, expiry and audience. Without a valid token it answers 401.
+
+In Auth0, create an API (Applications → APIs) whose identifier equals `AUTH0_AUDIENCE`. The frontend asks for tokens with that audience.
 
 ## Deploy for free
 
@@ -63,49 +71,55 @@ A free Render service stops after 15 minutes without requests, and the first req
 
 ## Endpoints
 
-The base path is `/api/my-recipes`.
+The base path is `/api/my-recipes`. Recipes are personal: each user sees and changes only their own. Someone else's recipe answers 404, as if it did not exist.
 
-| Method | Path | Action | Unknown id |
-| --- | --- | --- | --- |
-| GET | (base path) | List all recipes | |
-| GET | `/{id}` | Get one recipe | 404 |
-| POST | `/add` | Create a recipe | |
-| PUT | `/{id}/update` | Replace a recipe's fields and ingredients | 404 |
-| DELETE | `/{id}/delete` | Delete a recipe and return it | 200, empty body |
+| Method | Path | Action | Success | Unknown or not yours |
+| --- | --- | --- | --- | --- |
+| GET | (base path) | List your recipes, newest first | 200 | |
+| GET | `/{id}` | Get one recipe | 200 | 404 |
+| POST | (base path) | Create a recipe | 201 with `Location` | |
+| PUT | `/{id}` | Replace a recipe | 200 | 404 |
+| DELETE | `/{id}` | Delete a recipe | 204 | 404 |
 
-Successful requests return 200.
+The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
+
+A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link. An invalid body answers 400 with one message per field in `errors`.
 
 ### Example
 
 ```bash
-curl -X POST http://localhost:8080/api/my-recipes/add \
+curl -X POST http://localhost:8080/api/my-recipes \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "title": "Omelette",
-    "category": "breakfast",
+    "category": "Breakfast",
     "imageAddress": "https://example.com/omelette.jpg",
-    "instruction": "Whisk the eggs, pour into a hot pan, fold.",
     "ingredients": [
       { "name": "Eggs", "measure": "3" },
       { "name": "Butter", "measure": "1 tbsp" }
-    ]
+    ],
+    "steps": ["Whisk the eggs.", "Pour into a hot pan.", "Fold."]
   }'
 ```
 
-The response is the saved recipe with a generated UUID, `createdDate` and `lastUpdatedDate`.
+The response is the saved recipe with a generated UUID, `createdDate` and `lastUpdatedDate`. Ingredients and steps come back in the order they were sent.
 
 ## Project structure
 
 ```
 src/main/java/com/gennadiysinigur/foodapi/
   configs/        CORS settings (origins from CORS_ALLOWED_ORIGINS)
+  security/       token check: issuer, audience, signature
   controllers/    REST endpoints
-  services/       recipe logic
+  web/            request and response bodies, error format
+  services/       recipe logic, always scoped to the owner
   repositories/   Spring Data repository
-  models/         MyRecipe and Ingredient entities, linked many-to-many
+  models/         MyRecipe entity with ordered ingredient lines and steps
 ```
 
-## Current limitations
+## Notes on existing data
 
-- There is no authentication, so every client sees and can change all recipes.
-- Request bodies are not validated.
+- Recipes saved before owners existed have no owner, so no user sees them.
+- Their ingredients stay in the old `ingredient` and `my_recipe_ingredients` tables, which the app no longer reads. Nothing is deleted.
+- Their free-text `instruction` is shown as steps, split by line.
