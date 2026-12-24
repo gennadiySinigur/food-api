@@ -72,4 +72,9 @@ public class MyRecipe {
 
     @UpdateTimestamp
     private LocalDateTime lastUpdatedDate;
+
+    /** 0 when created, raised by Hibernate with every change, ingredients and steps included. */
+    @Version
+    @Column(nullable = false)
+    private long version;
 }

@@ -9,7 +9,13 @@ import jakarta.validation.constraints.Size;
 
 import java.util.List;
 
-/** What a client may send for a recipe. The owner always comes from the token. */
+/**
+ * What a client may send for a recipe. The owner always comes from the token.
+ *
+ * @param version the version the client changed, as it got it in {@link RecipeResponse}. If the
+ *                recipe has changed since, the request is refused. Without it the recipe is
+ *                replaced whatever happened to it.
+ */
 public record RecipeRequest(
         @NotBlank @Size(max = 200) String title,
         @Size(max = 60) String category,
@@ -17,7 +23,8 @@ public record RecipeRequest(
         @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http or https link")
         String imageAddress,
         @NotNull @NotEmpty @Size(max = 100) List<@NotNull @Valid IngredientDto> ingredients,
-        @NotNull @NotEmpty @Size(max = 100) List<@NotBlank @Size(max = 4000) String> steps
+        @NotNull @NotEmpty @Size(max = 100) List<@NotBlank @Size(max = 4000) String> steps,
+        Long version
 ) {
     public record IngredientDto(
             @NotBlank @Size(max = 200) String name,

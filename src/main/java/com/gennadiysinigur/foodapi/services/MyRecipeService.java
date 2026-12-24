@@ -3,11 +3,14 @@ package com.gennadiysinigur.foodapi.services;
 import com.gennadiysinigur.foodapi.models.IngredientLine;
 import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
+import com.gennadiysinigur.foodapi.web.RecipeChangedException;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
+import com.gennadiysinigur.foodapi.web.RecipeResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -56,21 +59,50 @@ public class MyRecipeService {
         return requestKey == null ? Optional.empty() : repository.findByOwnerIdAndRequestKey(ownerId, requestKey);
     }
 
+    /** @throws RecipeChangedException when the request was made from an outdated version. */
     public Optional<MyRecipe> update(String ownerId, UUID id, RecipeRequest request) {
-        return repository.findByIdAndOwnerId(id, ownerId).map(recipe -> {
-            apply(recipe, request);
-            return repository.save(recipe);
-        });
+        return repository.findLockedByIdAndOwnerId(id, ownerId).map(recipe -> change(recipe, request));
+    }
+
+    /** Like {@link #update}, for the recipe this owner created with the given request key, if any. */
+    public Optional<MyRecipe> updateCreated(String ownerId, String requestKey, RecipeRequest request) {
+        return requestKey == null
+                ? Optional.empty()
+                : repository.findLockedByOwnerIdAndRequestKey(ownerId, requestKey)
+                        .map(recipe -> change(recipe, request));
     }
 
     /** @return false when there was no such recipe for this owner. */
     public boolean delete(String ownerId, UUID id) {
-        return repository.findByIdAndOwnerId(id, ownerId)
+        return repository.findLockedByIdAndOwnerId(id, ownerId)
                 .map(recipe -> {
                     repository.delete(recipe);
                     return true;
                 })
                 .orElse(false);
+    }
+
+    private MyRecipe change(MyRecipe recipe, RecipeRequest request) {
+        if (holds(recipe, request)) {
+            return recipe;
+        }
+        if (request.version() != null && request.version() != recipe.getVersion()) {
+            throw new RecipeChangedException(RecipeResponse.from(recipe));
+        }
+        apply(recipe, request);
+        return repository.save(recipe);
+    }
+
+    /** Whether the recipe already is what the request asks for. */
+    private static boolean holds(MyRecipe recipe, RecipeRequest request) {
+        MyRecipe wanted = new MyRecipe();
+        apply(wanted, request);
+        return recipe.getInstruction() == null
+                && wanted.getTitle().equals(recipe.getTitle())
+                && Objects.equals(wanted.getCategory(), recipe.getCategory())
+                && Objects.equals(wanted.getImageAddress(), recipe.getImageAddress())
+                && wanted.getIngredientLines().equals(recipe.getIngredientLines())
+                && wanted.getSteps().equals(recipe.getSteps());
     }
 
     private static void apply(MyRecipe recipe, RecipeRequest request) {

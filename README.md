@@ -88,7 +88,7 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 | GET | (base path) | List your recipes, newest first | 200 | |
 | GET | `/{id}` | Get one recipe | 200 | 404 |
 | POST | (base path) | Create a recipe | 201 with `Location` | |
-| PUT | `/{id}` | Replace a recipe | 200 | 404 |
+| PUT | `/{id}` | Replace a recipe | 200, or 409 if it has changed | 404 |
 | DELETE | `/{id}` | Delete a recipe | 204 | 404 |
 
 `GET /api/health` answers 204 without a token and without touching the database. The frontend calls it when the site opens, to start a sleeping server early.
@@ -96,6 +96,23 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 
 A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link. An invalid body answers 400 with one message per field in `errors`.
+
+### Edits from two places
+
+Every recipe has a `version`: 0 when it is created, one more after each change. Send the version you started from in the body of a PUT. If the recipe has changed since, nothing is saved and the answer is 409 with the stored recipe in `current`:
+
+```json
+{ "status": 409, "title": "Conflict", "detail": "...", "current": { "id": "...", "title": "...", "version": 3 } }
+```
+
+To save anyway, repeat the PUT with the version from `current`.
+
+- **A repeat is not a conflict.** If the stored recipe already is what the PUT asks for, the answer is 200 and nothing changes. So a client that lost the first answer can send the same PUT again.
+- **Without a `version`** a PUT replaces the recipe whatever happened to it, as it did before versions.
+- **A POST repeated with the same `Idempotency-Key`** updates the recipe it created and follows the same rules. Send `"version": 0` with a new recipe.
+- **DELETE** takes no version and deletes the recipe even if it has changed.
+
+The version is in the body and not in `ETag` and `If-Match`, because proxies may rewrite an `ETag` when they compress an answer.
 
 ### Example
 
@@ -115,7 +132,7 @@ curl -X POST http://localhost:8080/api/my-recipes \
   }'
 ```
 
-The response is the saved recipe with a generated UUID, `createdDate` and `lastUpdatedDate`. Ingredients and steps come back in the order they were sent.
+The response is the saved recipe with a generated UUID, `createdDate`, `lastUpdatedDate` and `version`. Ingredients and steps come back in the order they were sent.
 
 ## Project structure
 
