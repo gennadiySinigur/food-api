@@ -6,7 +6,7 @@ A REST API for storing recipes, built with Spring Boot. It is the backend for [f
 
 ## Stack
 
-Java 19, Spring Boot 3.0, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
+Java 19, Spring Boot 4.2, Spring Security (OAuth2 resource server, Auth0), Bean Validation, Spring Data JPA (Hibernate), PostgreSQL, Lombok, Maven
 
 ## Getting started
 
