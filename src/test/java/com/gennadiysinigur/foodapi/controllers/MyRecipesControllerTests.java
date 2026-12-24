@@ -71,6 +71,15 @@ class MyRecipesControllerTests {
     }
 
     @Test
+    void healthNeedsNoTokenAndOpensNothingElse() throws Exception {
+        mvc.perform(get("/api/health"))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        mvc.perform(post("/api/health")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/health/anything")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void createKeepsOrderAndTrims() throws Exception {
         String id = create(ANA);
 

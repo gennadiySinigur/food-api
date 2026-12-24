@@ -55,7 +55,7 @@ Settings are in `src/main/resources/application.properties`. Each one reads an e
 
 ### Auth0
 
-Every request to `/api/**` needs an Auth0 access token in `Authorization: Bearer <token>`. The API checks the token's signature (keys from the tenant's JWKS), issuer, expiry and audience. Without a valid token it answers 401.
+Every request to `/api/**` except `GET /api/health` needs an Auth0 access token in `Authorization: Bearer <token>`. The API checks the token's signature (keys from the tenant's JWKS), issuer, expiry and audience. Without a valid token it answers 401.
 
 In Auth0, create an API (Applications → APIs) whose identifier equals `AUTH0_AUDIENCE`. The frontend asks for tokens with that audience.
 
@@ -90,6 +90,8 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 | POST | (base path) | Create a recipe | 201 with `Location` | |
 | PUT | `/{id}` | Replace a recipe | 200 | 404 |
 | DELETE | `/{id}` | Delete a recipe | 204 | 404 |
+
+`GET /api/health` answers 204 without a token and without touching the database. The frontend calls it when the site opens, to start a sleeping server early.
 
 The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 
