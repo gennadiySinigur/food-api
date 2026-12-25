@@ -193,6 +193,18 @@ curl -X POST http://localhost:8080/api/my-recipes \
 
 The response is the saved recipe with a generated UUID, `createdDate`, `lastUpdatedDate` and `version`. Ingredients and steps come back in the order they were sent.
 
+### Dates
+
+`createdDate` and `lastUpdatedDate` are moments in UTC, in ISO 8601 with `Z` at the end and up to six digits of a second:
+
+```json
+{ "createdDate": "2026-12-24T14:05:11.482913Z", "lastUpdatedDate": "2026-12-24T14:05:11.482913Z" }
+```
+
+A client shows them in the user's own time zone; in JavaScript `new Date(createdDate)` reads the format. The API sets both dates itself and ignores them in a request.
+
+The database columns have no zone and hold UTC, whatever zone the server runs in.
+
 ## Project structure
 
 ```
@@ -211,3 +223,5 @@ src/main/resources/db/migration/
 ## Notes on existing data
 
 Recipes from before steps were a list keep their method as free text in `instruction`. The API shows it as steps, split by line.
+
+Before the dates had a zone, the API stored them in the zone of the server. The deployed servers have always run in UTC, so their dates are right. In a local database from that time the dates of old recipes are off by your computer's offset from UTC.

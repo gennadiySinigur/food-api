@@ -2,7 +2,7 @@ package com.gennadiysinigur.foodapi.web;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -14,8 +14,8 @@ public record RecipeResponse(
         String imageAddress,
         List<RecipeRequest.IngredientDto> ingredients,
         List<String> steps,
-        LocalDateTime createdDate,
-        LocalDateTime lastUpdatedDate,
+        Instant createdDate,
+        Instant lastUpdatedDate,
         long version
 ) {
     public static RecipeResponse from(MyRecipe recipe) {
