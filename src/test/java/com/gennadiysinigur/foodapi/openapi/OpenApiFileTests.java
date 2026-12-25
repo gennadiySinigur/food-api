@@ -1,12 +1,9 @@
 package com.gennadiysinigur.foodapi.openapi;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import com.gennadiysinigur.foodapi.TestDatabase;
 import com.gennadiysinigur.foodapi.controllers.MyRecipesController;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -20,12 +17,15 @@ import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -43,15 +43,6 @@ class OpenApiFileTests {
     static final Path FILE = Path.of("openapi.yaml");
     private static final Path NOTES = Path.of("src/test/resources/openapi-notes.yaml");
 
-    /** The keys are sorted, because the JVM promises no order of the methods in a class. */
-    private static final YAMLMapper YAML = YAMLMapper.builder()
-            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
-            .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
-            .disable(YAMLGenerator.Feature.SPLIT_LINES)
-            .enable(YAMLGenerator.Feature.MINIMIZE_QUOTES)
-            .enable(YAMLGenerator.Feature.INDENT_ARRAYS_WITH_INDICATOR)
-            .build();
-
     @Autowired
     private MockMvc mvc;
 
@@ -62,7 +53,7 @@ class OpenApiFileTests {
     void openApiFileIsWhatTheCodeSays() throws Exception {
         Map<String, Object> description = fromCode();
         OpenApiNotes.add(new Yaml().load(Files.readString(NOTES)), description);
-        String expected = YAML.writeValueAsString(description);
+        String expected = asYaml(description);
 
         if (!expected.equals(Files.readString(FILE))) {
             Files.writeString(FILE, expected);
@@ -72,9 +63,9 @@ class OpenApiFileTests {
     }
 
     private Map<String, Object> fromCode() throws Exception {
-        byte[] json = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsByteArray();
-        Map<String, Object> description = YAML.readValue(json, new TypeReference<>() {});
+        String json = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        Map<String, Object> description = JsonPath.read(json, "$");
         // A made-up title and the address of the test.
         description.remove("info");
         description.remove("servers");
@@ -123,6 +114,28 @@ class OpenApiFileTests {
                 }
             }
         });
+    }
+
+    private static String asYaml(Map<String, Object> description) {
+        DumperOptions options = new DumperOptions();
+        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+        options.setIndicatorIndent(2);
+        options.setIndentWithIndicator(true);
+        options.setSplitLines(false);
+        return new Yaml(options).dump(sorted(description));
+    }
+
+    /** The JVM promises no order of the methods in a class, so the keys get one. */
+    private static Object sorted(Object value) {
+        return switch (value) {
+            case Map<?, ?> map -> {
+                Map<Object, Object> sorted = new TreeMap<>();
+                map.forEach((key, field) -> sorted.put(key, sorted(field)));
+                yield sorted;
+            }
+            case List<?> list -> list.stream().map(OpenApiFileTests::sorted).toList();
+            case null, default -> value;
+        };
     }
 
     private static Map<String, Object> map(Map<String, Object> from, String... keys) {
