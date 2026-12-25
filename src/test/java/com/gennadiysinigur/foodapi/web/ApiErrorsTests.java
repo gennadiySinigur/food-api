@@ -116,6 +116,12 @@ class ApiErrorsTests {
     }
 
     @Test
+    void malformedIdempotencyKey() throws Exception {
+        assertProblem(send(json("/api/my-recipes").header("Idempotency-Key", "oops")
+                .POST(BodyPublishers.ofString(RECIPE))), 400, "idempotency_key_invalid");
+    }
+
+    @Test
     void addressRefusedByTheFirewall() throws Exception {
         assertProblem(send(request("/api/my-recipes;a=1", "ana")), 400, "bad_request");
     }

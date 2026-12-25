@@ -2,21 +2,27 @@ package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.TestDatabase;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
+import com.gennadiysinigur.foodapi.services.MyRecipeService;
+import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
@@ -275,6 +282,17 @@ class MyRecipesControllerTests {
         mvc.perform(get("/api/my-recipes").with(BOB)).andExpect(jsonPath("$", hasSize(1)));
     }
 
+    /** Saving without the key would leave the client sure that a repeat is safe. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "short", "not a key at all", "under_score", "0123456789012345678901234567890123456789012345678901234567890123x"})
+    void malformedIdempotencyKeyIsRefused(String key) throws Exception {
+        mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("idempotency_key_invalid"));
+        assertEquals(0, repository.count());
+    }
+
     @Test
     void createWithoutKeyStillMakesNewRecipes() throws Exception {
         create(ANA);
@@ -343,6 +361,15 @@ class MyRecipesControllerTests {
     /** What two devices do: both read the recipe, both change it. */
     @Nested
     class EditedInTwoPlaces {
+        @Autowired
+        private MyRecipeService service;
+
+        @Autowired
+        private TransactionTemplate transactions;
+
+        @Autowired
+        private JdbcTemplate jdbc;
+
         @Test
         void secondEditFromTheSameVersionIsRefused() throws Exception {
             Object id = read(created(null, 0), "$.id");
@@ -453,6 +480,68 @@ class MyRecipesControllerTests {
 
             assertEquals(List.of(200), answers.stream().distinct().toList());
             stored(id).andExpect(jsonPath("$.ingredients", hasSize(1)));
+        }
+
+        /** Neither text is the later one, so the client that wasn't saved has to hear about it. */
+        @Test
+        void simultaneousCreateWithAnotherTextIsRefusedAndNotLost() throws Exception {
+            String key = UUID.randomUUID().toString();
+            String withMilk = recipe("Omelette with milk", "Milk", "Pour.");
+
+            createWhileAnotherIsBeingSaved(key, withMilk, 0)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("recipe_changed"))
+                    .andExpect(jsonPath("$.current.title").value("Omelette"))
+                    .andExpect(jsonPath("$.current.version").value(0));
+            assertEquals("Omelette", repository.findAll().getFirst().getTitle());
+
+            // What the site does when it recognises its own earlier text in "current".
+            create(key, withMilk, 0)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Omelette with milk"))
+                    .andExpect(jsonPath("$.version").value(1));
+            assertEquals(1, repository.count());
+        }
+
+        @Test
+        void simultaneousCreateFromAnOldTabIsRefusedAndNotLost() throws Exception {
+            String key = UUID.randomUUID().toString();
+            String withMilk = recipe("Omelette with milk", "Milk", "Pour.");
+
+            createWhileAnotherIsBeingSaved(key, withMilk, null).andExpect(status().isConflict());
+            create(key, withMilk, null)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Omelette with milk"));
+        }
+
+        @Test
+        void simultaneousCreateWithTheSameTextIsARepeat() throws Exception {
+            createWhileAnotherIsBeingSaved(UUID.randomUUID().toString(), recipe("Omelette", "Eggs", "Whisk."), 0)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("Omelette"))
+                    .andExpect(jsonPath("$.version").value(0));
+            assertEquals(1, repository.count());
+        }
+
+        /**
+         * Sends the recipe at the worst moment: the omelette with the same key
+         * is stored but not committed, so this request doesn't see it, tries to
+         * create the recipe too and waits for the database to choose.
+         */
+        private ResultActions createWhileAnotherIsBeingSaved(String key, String recipe, Integer version)
+                throws Exception {
+            RecipeRequest omelette = new RecipeRequest("Omelette", null, null,
+                    List.of(new RecipeRequest.IngredientDto("Eggs", null)), List.of("Whisk."), 0L);
+            try (ExecutorService thread = Executors.newSingleThreadExecutor()) {
+                Future<ResultActions> answer = transactions.execute(transaction -> {
+                    service.create("auth0|ana", omelette, key);
+                    Future<ResultActions> sent = thread.submit(() -> create(key, recipe, version));
+                    await().until(() -> jdbc.queryForObject(
+                            "SELECT count(*) FROM pg_locks WHERE NOT granted", Integer.class) > 0);
+                    return sent;
+                });
+                return answer.get(30, TimeUnit.SECONDS);
+            }
         }
 
         private String created(String key, Integer version) throws Exception {
