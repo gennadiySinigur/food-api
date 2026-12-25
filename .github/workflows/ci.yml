@@ -23,3 +23,8 @@ jobs:
 
       - name: Build and test
         run: ./mvnw -B verify
+
+      # A test rewrites the file when it doesn't match the code.
+      - name: What is missing in openapi.yaml
+        if: failure()
+        run: git diff openapi.yaml

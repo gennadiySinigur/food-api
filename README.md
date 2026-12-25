@@ -95,7 +95,25 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 
 The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 
-A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link.
+[openapi.yaml](openapi.yaml) describes the same in OpenAPI 3.1, for tools and to the last field. See [The contract](#the-contract).
+
+### The fields of a recipe
+
+| Field | Required | Limit |
+| --- | --- | --- |
+| `title` | yes | 200 characters |
+| `category` | no | 60 characters |
+| `imageAddress` | no | 2048 characters, an http(s) link |
+| `ingredients` | yes | 1 to 100 |
+| `ingredients[].name` | yes | 200 characters |
+| `ingredients[].measure` | no | 100 characters |
+| `steps` | yes | 1 to 100, each up to 4000 characters |
+| `version` | no | see [Edits from two places](#edits-from-two-places) |
+
+Spaces around a text are removed, and a text of only spaces counts as empty.
+
+- **`category` is any text**, but use the English name of a [TheMealDB](https://www.themealdb.com) category, such as `Breakfast`. The site translates those and shows other names as they are.
+- **Fields with other names are ignored** without an error. So check the spelling: a typo in the name of an optional field clears that field in a PUT, and a typo in `version` switches off the check for other edits.
 
 ### The list is short
 
@@ -205,6 +223,20 @@ A client shows them in the user's own time zone; in JavaScript `new Date(created
 
 The database columns have no zone and hold UTC, whatever zone the server runs in.
 
+## The contract
+
+[openapi.yaml](openapi.yaml) is what the API promises: paths, fields, limits and errors. It is generated from the code, so don't edit it by hand. When the code and the file differ, `./mvnw verify` rewrites the file and fails, and CI fails too and shows the difference. So a changed path, field or limit shows in the pull request, or CI is red.
+
+When you change the API:
+
+1. Run `./mvnw verify`. It fails once and rewrites `openapi.yaml`.
+2. Read `git diff openapi.yaml`. Would it break a client that is already out there?
+3. If the change is meant, commit the file with the code.
+
+Paths, types and limits come from the controllers and records through [springdoc](https://springdoc.org). What they can't tell, such as the errors and the meaning of a field, is written by hand in `src/test/resources/openapi-notes.yaml`, so describe a new error there. The tests compare the answers they get with the file, and an answer that it doesn't describe fails them. An answer that no test asks for is not checked.
+
+springdoc is only in the tests. The deployed API doesn't contain it and doesn't serve the file.
+
 ## Project structure
 
 ```
@@ -218,6 +250,9 @@ src/main/java/com/gennadiysinigur/foodapi/
   models/         MyRecipe entity with ordered ingredient lines and steps
 src/main/resources/db/migration/
                   Flyway scripts that build the schema
+src/test/resources/openapi-notes.yaml
+                  what openapi.yaml says beyond the code
+openapi.yaml      the contract, generated from the code
 ```
 
 ## Notes on existing data
