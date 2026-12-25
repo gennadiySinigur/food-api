@@ -2,6 +2,7 @@ package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
+import com.gennadiysinigur.foodapi.web.IdempotencyKeyInvalidException;
 import com.gennadiysinigur.foodapi.web.RecipeNotFoundException;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
@@ -54,6 +55,10 @@ public class MyRecipesController {
      * and returns it with 200 instead of making a copy. If the repeat carries
      * a version (0 is the recipe as created), a recipe edited elsewhere since
      * is not overwritten, see {@link #update}.
+     *
+     * When two requests with one key arrive at once, neither is the later one.
+     * One creates the recipe; the other gets 200 if it sent the same, and
+     * otherwise 409 with the stored recipe, as nothing of it was saved.
      */
     @PostMapping({"", "/add"})
     public ResponseEntity<RecipeResponse> create(
@@ -73,7 +78,7 @@ public class MyRecipesController {
             recipe = service.create(owner, request, key);
         } catch (DataIntegrityViolationException race) {
             // The same key arrived twice at once; the other request won.
-            return service.findCreated(owner, key)
+            return service.findCreatedAtOnce(owner, key, request)
                     .map(RecipeResponse::from)
                     .map(ResponseEntity::ok)
                     .orElseThrow(() -> race);
@@ -85,9 +90,12 @@ public class MyRecipesController {
                 .body(created);
     }
 
-    /** Keys are short opaque tokens such as UUIDs; anything else is ignored. */
+    /** Keys are short opaque tokens such as UUIDs. A request may have none. */
     private static String validKey(String key) {
-        return key != null && KEY.matcher(key).matches() ? key : null;
+        if (key != null && !KEY.matcher(key).matches()) {
+            throw new IdempotencyKeyInvalidException();
+        }
+        return key;
     }
 
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9-]{8,64}");
