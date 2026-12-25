@@ -37,6 +37,12 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(IdempotencyKeyInvalidException.class)
+    public ProblemDetail idempotencyKeyInvalid() {
+        return Problem.of(HttpStatus.BAD_REQUEST, "idempotency_key_invalid",
+                "The Idempotency-Key must be 8 to 64 Latin letters, digits and hyphens.");
+    }
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {

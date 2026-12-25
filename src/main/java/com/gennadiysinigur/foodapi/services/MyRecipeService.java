@@ -43,8 +43,8 @@ public class MyRecipeService {
     }
 
     /**
-     * Creates the recipe, or, when this owner already created one with the
-     * same request key, does nothing. Use {@link #findCreated} to read it.
+     * @throws org.springframework.dao.DataIntegrityViolationException when this owner already
+     *         created a recipe with the same request key. See {@link #findCreatedAtOnce}.
      */
     public MyRecipe create(String ownerId, RecipeRequest request, String requestKey) {
         MyRecipe recipe = new MyRecipe();
@@ -54,10 +54,24 @@ public class MyRecipeService {
         return repository.saveAndFlush(recipe);
     }
 
-    /** The recipe this owner created with the given request key, if any. */
+    /**
+     * The recipe that another request with the same key created while this one tried to.
+     *
+     * Unlike {@link #updateCreated} it never changes the recipe: nobody knows which of the two
+     * the user sent last, and the other one may already have been told that it is saved.
+     *
+     * @throws RecipeChangedException when the other request sent something else.
+     */
     @Transactional(readOnly = true)
-    public Optional<MyRecipe> findCreated(String ownerId, String requestKey) {
-        return requestKey == null ? Optional.empty() : repository.findByOwnerIdAndRequestKey(ownerId, requestKey);
+    public Optional<MyRecipe> findCreatedAtOnce(String ownerId, String requestKey, RecipeRequest request) {
+        if (requestKey == null) {
+            return Optional.empty();
+        }
+        Optional<MyRecipe> created = repository.findByOwnerIdAndRequestKey(ownerId, requestKey);
+        created.filter(recipe -> !holds(recipe, request)).ifPresent(recipe -> {
+            throw new RecipeChangedException(RecipeResponse.from(recipe));
+        });
+        return created;
     }
 
     /** @throws RecipeChangedException when the request was made from an outdated version. */

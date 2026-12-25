@@ -87,7 +87,7 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 | --- | --- | --- | --- | --- |
 | GET | (base path) | List your recipes, newest first | 200 | |
 | GET | `/{id}` | Get one recipe | 200 | 404 |
-| POST | (base path) | Create a recipe | 201 with `Location` | |
+| POST | (base path) | Create a recipe | 201 with `Location`; for a [repeat](#creating-safely) 200 or 409 | |
 | PUT | `/{id}` | Replace a recipe | 200, or 409 if it has changed | 404 |
 | DELETE | `/{id}` | Delete a recipe | 204 | 404 |
 
@@ -117,10 +117,28 @@ To save anyway, repeat the PUT with the version from `current`.
 
 - **A repeat is not a conflict.** If the stored recipe already is what the PUT asks for, the answer is 200 and nothing changes. So a client that lost the first answer can send the same PUT again.
 - **Without a `version`** a PUT replaces the recipe whatever happened to it, as it did before versions.
-- **A POST repeated with the same `Idempotency-Key`** updates the recipe it created and follows the same rules. Send `"version": 0` with a new recipe.
+- **A POST repeated with the same `Idempotency-Key`** updates the recipe it created and follows the same rules, see [Creating safely](#creating-safely).
 - **DELETE** takes no version and deletes the recipe even if it has changed.
 
 The version is in the body and not in `ETag` and `If-Match`, because proxies may rewrite an `ETag` when they compress an answer.
+
+### Creating safely
+
+A client that may repeat a POST, say after a timeout, sends an `Idempotency-Key` header with it and the same key with every repeat. Then there is one recipe however often the request arrives. Make a new key for each new recipe, for example a random UUID: 8 to 64 Latin letters, digits and hyphens. A key of another form answers 400 and nothing is saved.
+
+Send `"version": 0` with a new recipe, and in a repeat too until an answer tells you another version.
+
+| The POST | Answer |
+| --- | --- |
+| The first with this key | 201, the recipe is created |
+| A repeat | 200, the recipe now holds what the repeat sent |
+| A repeat after the recipe was edited | 409 with the stored recipe in `current`, unless it already is what the repeat sent |
+| Two at once with the same recipe | 201 for one, 200 for the other |
+| Two at once with different recipes | 201 for one. 409 for the other with the stored recipe in `current`, also without a `version` |
+
+After the last one, nothing of the refused request is saved, because the API can't tell which of the two you sent later. To save it, repeat the POST with the version from `current`.
+
+Without the header every POST makes a new recipe.
 
 ### Errors
 
@@ -143,9 +161,10 @@ Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org
 | --- | --- | --- | --- |
 | 400 | `recipe_invalid` | The fields in `violations` are wrong | Correct them |
 | 400 | `body_unreadable` | The body is not JSON of the right shape | Fix the client |
+| 400 | `idempotency_key_invalid` | The `Idempotency-Key` has the wrong form, see [Creating safely](#creating-safely) | Fix the client |
 | 401 | `unauthorized` | No token, or it is no longer valid. `WWW-Authenticate` says why | Log in again |
 | 404 | `recipe_not_found` | No such recipe, or not yours | Treat it as deleted |
-| 409 | `recipe_changed` | The recipe has changed, see [Edits from two places](#edits-from-two-places) | Choose a version |
+| 409 | `recipe_changed` | The recipe has changed or was created at the same moment with other content, see [Edits from two places](#edits-from-two-places) | Choose a version |
 | 500 | `internal_server_error` | The API failed | Try again |
 
 Any other error has its HTTP status as the `code`: `not_found` for an unknown path, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `bad_request`.
