@@ -9,7 +9,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -67,11 +67,14 @@ public class MyRecipe {
     @Column(name = "text", columnDefinition = "text", nullable = false)
     private List<String> steps = new ArrayList<>();
 
+    /** The column has no zone and holds UTC (hibernate.jdbc.time_zone). So does the next one. */
     @CreationTimestamp
-    private LocalDateTime createdDate;
+    @JdbcTypeCode(SqlTypes.TIMESTAMP)
+    private Instant createdDate;
 
     @UpdateTimestamp
-    private LocalDateTime lastUpdatedDate;
+    @JdbcTypeCode(SqlTypes.TIMESTAMP)
+    private Instant lastUpdatedDate;
 
     /** 0 when created, raised by Hibernate with every change, ingredients and steps included. */
     @Version
