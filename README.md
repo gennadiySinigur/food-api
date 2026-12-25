@@ -81,19 +81,19 @@ During a deploy the old version still runs on the new schema for a while, and a 
 
 ## Endpoints
 
-The base path is `/api/my-recipes`. Recipes are personal: each user sees and changes only their own. Someone else's recipe answers 404, as if it did not exist.
+The base path is `/api/v1/my-recipes`. Recipes are personal: each user sees and changes only their own. Someone else's recipe answers 404, as if it did not exist.
 
 | Method | Path | Action | Success | Unknown or not yours |
 | --- | --- | --- | --- | --- |
-| GET | (base path) | List your recipes, newest first | 200 | |
+| GET | (base path) | List your recipes, newest first, [up to 200 at a time](#the-list) | 200 | |
 | GET | `/{id}` | Get one recipe | 200 | 404 |
 | POST | (base path) | Create a recipe | 201 with `Location`; for a [repeat](#creating-safely) 200 or 409 | |
-| PUT | `/{id}` | Replace a recipe | 200, or 409 if it has changed | 404 |
+| PUT | `/{id}` | Replace a recipe, with the `version` you started from | 200, or 409 if it has changed | 404 |
 | DELETE | `/{id}` | Delete a recipe | 204 | 404 |
 
 `GET /api/health` answers 204 without a token and without touching the database. The frontend calls it when the site opens, to start a sleeping server early.
 
-The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
+Within v1, fields and parameters are only added. The site and the API are released separately, and an open tab keeps the code it was loaded with, so anything else needs a new version.
 
 [openapi.yaml](openapi.yaml) describes the same in OpenAPI 3.1, for tools and to the last field. See [The contract](#the-contract).
 
@@ -108,24 +108,31 @@ The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 | `ingredients[].name` | yes | 200 characters |
 | `ingredients[].measure` | no | 100 characters |
 | `steps` | yes | 1 to 100, each up to 4000 characters |
-| `version` | no | see [Edits from two places](#edits-from-two-places) |
+| `version` | in a PUT, and in a POST with an `Idempotency-Key` | see [Edits from two places](#edits-from-two-places) |
 
 Spaces around a text are removed, and a text of only spaces counts as empty.
 
 - **`category` is any text**, but use the English name of a [TheMealDB](https://www.themealdb.com) category, such as `Breakfast`. The site translates those and shows other names as they are.
-- **Fields with other names are ignored** without an error. So check the spelling: a typo in the name of an optional field clears that field in a PUT, and a typo in `version` switches off the check for other edits.
+- **Fields with other names are ignored** without an error. So check the spelling: a typo in the name of an optional field clears that field in a PUT. A typo in `version` counts as no version and answers 400.
 
-### The list is short
+### The list
 
-`GET /api/my-recipes` answers only what a list of recipes shows. For ingredients, steps, dates and `version`, get the recipe by its id.
+`GET /api/v1/my-recipes` answers only what a list of recipes shows. For ingredients, steps, dates and `version`, get the recipe by its id.
 
 ```json
-[{ "id": "...", "title": "Omelette", "category": "Breakfast", "imageAddress": "https://example.com/omelette.jpg" }]
+{
+  "items": [{ "id": "...", "title": "Omelette", "category": "Breakfast", "imageAddress": "https://example.com/omelette.jpg" }],
+  "nextCursor": null
+}
 ```
+
+One answer holds up to 200 recipes. If there are more, `nextCursor` is a text: send it as `?cursor=` to get the next ones, and go on until it is `null`. The site does so and shows the whole list, because its search looks through all titles. A client that stops earlier should tell the user that there is more.
+
+The cursor marks a place in the list, so recipes added or deleted between two requests don't make others repeat or go missing. What is inside it may change. Any other text answers 400 with `cursor_invalid`.
 
 ### Edits from two places
 
-Every recipe has a `version`: 0 when it is created, one more after each change. Send the version you started from in the body of a PUT. If the recipe has changed since, nothing is saved and the answer is 409 with the stored recipe in `current`:
+Every recipe has a `version`: 0 when it is created, one more after each change. Send the version you started from in the body of a PUT; without it the answer is 400 with `version_required`. If the recipe has changed since, nothing is saved and the answer is 409 with the stored recipe in `current`:
 
 ```json
 { "status": 409, "code": "recipe_changed", "title": "Conflict", "detail": "...", "current": { "id": "...", "title": "...", "version": 3 } }
@@ -134,7 +141,6 @@ Every recipe has a `version`: 0 when it is created, one more after each change. 
 To save anyway, repeat the PUT with the version from `current`.
 
 - **A repeat is not a conflict.** If the stored recipe already is what the PUT asks for, the answer is 200 and nothing changes. So a client that lost the first answer can send the same PUT again.
-- **Without a `version`** a PUT replaces the recipe whatever happened to it, as it did before versions.
 - **A POST repeated with the same `Idempotency-Key`** updates the recipe it created and follows the same rules, see [Creating safely](#creating-safely).
 - **DELETE** takes no version and deletes the recipe even if it has changed.
 
@@ -144,7 +150,7 @@ The version is in the body and not in `ETag` and `If-Match`, because proxies may
 
 A client that may repeat a POST, say after a timeout, sends an `Idempotency-Key` header with it and the same key with every repeat. Then there is one recipe however often the request arrives. Make a new key for each new recipe, for example a random UUID: 8 to 64 Latin letters, digits and hyphens. A key of another form answers 400 and nothing is saved.
 
-Send `"version": 0` with a new recipe, and in a repeat too until an answer tells you another version.
+Send `"version": 0` with a new recipe, and in a repeat too until an answer tells you another version. With the header the version is required, because a repeat is an edit.
 
 | The POST | Answer |
 | --- | --- |
@@ -152,7 +158,7 @@ Send `"version": 0` with a new recipe, and in a repeat too until an answer tells
 | A repeat | 200, the recipe now holds what the repeat sent |
 | A repeat after the recipe was edited | 409 with the stored recipe in `current`, unless it already is what the repeat sent |
 | Two at once with the same recipe | 201 for one, 200 for the other |
-| Two at once with different recipes | 201 for one. 409 for the other with the stored recipe in `current`, also without a `version` |
+| Two at once with different recipes | 201 for one. 409 for the other with the stored recipe in `current` |
 
 After the last one, nothing of the refused request is saved, because the API can't tell which of the two you sent later. To save it, repeat the POST with the version from `current`.
 
@@ -179,7 +185,9 @@ Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org
 | --- | --- | --- | --- |
 | 400 | `recipe_invalid` | The fields in `violations` are wrong | Correct them |
 | 400 | `body_unreadable` | The body is not JSON of the right shape | Fix the client |
+| 400 | `version_required` | A PUT, or a POST with an `Idempotency-Key`, has no `version`, see [Edits from two places](#edits-from-two-places) | Fix the client |
 | 400 | `idempotency_key_invalid` | The `Idempotency-Key` has the wrong form, see [Creating safely](#creating-safely) | Fix the client |
+| 400 | `cursor_invalid` | The `cursor` is not from an earlier answer, see [The list](#the-list) | Start the list again |
 | 401 | `unauthorized` | No token, or it is no longer valid. `WWW-Authenticate` says why | Log in again |
 | 404 | `recipe_not_found` | No such recipe, or not yours | Treat it as deleted |
 | 409 | `recipe_changed` | The recipe has changed or was created at the same moment with other content, see [Edits from two places](#edits-from-two-places) | Choose a version |
@@ -194,7 +202,7 @@ Decide by `code`, and expect new ones. `title` and `detail` are for developers a
 ### Example
 
 ```bash
-curl -X POST http://localhost:8080/api/my-recipes \
+curl -X POST http://localhost:8080/api/v1/my-recipes \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -209,7 +217,7 @@ curl -X POST http://localhost:8080/api/my-recipes \
   }'
 ```
 
-The response is the saved recipe with a generated UUID, `createdDate`, `lastUpdatedDate` and `version`. Ingredients and steps come back in the order they were sent.
+The response is the saved recipe with a generated UUID, `createdDate`, `lastUpdatedDate` and `version`. Its address is in `Location`, without a host. Ingredients and steps come back in the order they were sent.
 
 ### Dates
 
@@ -222,6 +230,15 @@ The response is the saved recipe with a generated UUID, `createdDate`, `lastUpda
 A client shows them in the user's own time zone; in JavaScript `new Date(createdDate)` reads the format. The API sets both dates itself and ignores them in a request.
 
 The database columns have no zone and hold UTC, whatever zone the server runs in.
+
+### The old addresses
+
+Before v1 the base path was `/api/my-recipes`. It still works, for tabs that were opened before the site moved to v1, and will be removed later. It works on the same recipes and differs in two ways:
+
+- **The list is a bare array** with every recipe, however many there are.
+- **`version` is optional.** A PUT without it, or a repeat of a POST, replaces the recipe whatever happened to it.
+
+The even older paths `/add`, `/{id}/update` and `/{id}/delete` under it work too. All of them are marked `deprecated` in `openapi.yaml`.
 
 ## The contract
 

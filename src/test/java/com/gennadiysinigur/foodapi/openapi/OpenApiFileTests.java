@@ -1,7 +1,7 @@
 package com.gennadiysinigur.foodapi.openapi;
 
 import com.gennadiysinigur.foodapi.TestDatabase;
-import com.gennadiysinigur.foodapi.controllers.MyRecipesController;
+import com.gennadiysinigur.foodapi.services.SafeCreate;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.validation.Validator;
@@ -70,7 +70,7 @@ class OpenApiFileTests {
         description.remove("info");
         description.remove("servers");
 
-        Object key = ReflectionTestUtils.getField(MyRecipesController.class, "KEY");
+        Object key = ReflectionTestUtils.getField(SafeCreate.class, "KEY");
         map(description, "paths").values().forEach(path -> asMap(path).values().stream()
                 .map(OpenApiFileTests::asMap)
                 .forEach(operation -> {

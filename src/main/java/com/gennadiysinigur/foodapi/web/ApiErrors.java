@@ -43,6 +43,18 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
                 "The Idempotency-Key must be 8 to 64 Latin letters, digits and hyphens.");
     }
 
+    @ExceptionHandler(VersionRequiredException.class)
+    public ProblemDetail versionRequired() {
+        return Problem.of(HttpStatus.BAD_REQUEST, "version_required",
+                "Send the version of the recipe that the change was made from, 0 for a new recipe.");
+    }
+
+    @ExceptionHandler(CursorInvalidException.class)
+    public ProblemDetail cursorInvalid() {
+        return Problem.of(HttpStatus.BAD_REQUEST, "cursor_invalid",
+                "The cursor must be the nextCursor of an earlier answer.");
+    }
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {

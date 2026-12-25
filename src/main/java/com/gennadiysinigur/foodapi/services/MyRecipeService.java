@@ -2,11 +2,15 @@ package com.gennadiysinigur.foodapi.services;
 
 import com.gennadiysinigur.foodapi.models.IngredientLine;
 import com.gennadiysinigur.foodapi.models.MyRecipe;
+import com.gennadiysinigur.foodapi.repositories.ListedRecipe;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
+import com.gennadiysinigur.foodapi.web.ListCursor;
 import com.gennadiysinigur.foodapi.web.RecipeChangedException;
+import com.gennadiysinigur.foodapi.web.RecipeList;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
 import com.gennadiysinigur.foodapi.web.RecipeSummary;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,15 +26,34 @@ import java.util.UUID;
 @Service
 @Transactional
 public class MyRecipeService {
+    /** The most recipes in one {@link RecipeList}. */
+    static final int LIST_LIMIT = 200;
+
     private final MyRecipeRepository repository;
 
     public MyRecipeService(MyRecipeRepository repository) {
         this.repository = repository;
     }
 
+    /** All recipes at once, for the old addresses. */
     @Transactional(readOnly = true)
     public List<RecipeSummary> list(String ownerId) {
         return repository.findAllByOwnerIdOrderByCreatedDateDesc(ownerId);
+    }
+
+    /** @param after where the previous part ended, null for the first one. */
+    @Transactional(readOnly = true)
+    public RecipeList list(String ownerId, ListCursor after) {
+        // One more than fits, to know whether anything is left.
+        Limit limit = Limit.of(LIST_LIMIT + 1);
+        List<ListedRecipe> found = after == null
+                ? repository.findByOwnerIdOrderByCreatedDateDescIdDesc(ownerId, limit)
+                : repository.findListedAfter(ownerId, after.createdDate(), after.id(), limit);
+        boolean more = found.size() > LIST_LIMIT;
+        List<ListedRecipe> part = more ? found.subList(0, LIST_LIMIT) : found;
+        return new RecipeList(
+                part.stream().map(ListedRecipe::summary).toList(),
+                more ? part.getLast().cursor().text() : null);
     }
 
     @Transactional(readOnly = true)

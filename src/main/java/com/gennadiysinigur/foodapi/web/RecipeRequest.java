@@ -13,8 +13,9 @@ import java.util.List;
  * What a client may send for a recipe. The owner always comes from the token.
  *
  * @param version the version the client changed, as it got it in {@link RecipeResponse}. If the
- *                recipe has changed since, the request is refused. Without it the recipe is
- *                replaced whatever happened to it.
+ *                recipe has changed since, the request is refused. /api/v1 requires it for a
+ *                change. At the old addresses a change without it replaces the recipe whatever
+ *                happened to it.
  */
 public record RecipeRequest(
         @NotBlank @Size(max = 200) String title,
