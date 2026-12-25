@@ -28,6 +28,3 @@ jobs:
       - name: What is missing in openapi.yaml
         if: failure()
         run: git diff openapi.yaml
-
-      - name: Temporary, is springdoc in the deployed jar
-        run: "jar tf target/food-api-0.0.1-SNAPSHOT.jar | grep 'BOOT-INF/lib' | tee /tmp/libs | wc -l; grep -iE 'springdoc|swagger|jackson-dataformat' /tmp/libs || echo 'none in the jar'"

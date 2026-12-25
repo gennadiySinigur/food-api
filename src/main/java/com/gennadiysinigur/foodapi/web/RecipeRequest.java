@@ -17,7 +17,7 @@ import java.util.List;
  *                replaced whatever happened to it.
  */
 public record RecipeRequest(
-        @NotBlank @Size(max = 150) String title,
+        @NotBlank @Size(max = 200) String title,
         @Size(max = 60) String category,
         @Size(max = 2048)
         @Pattern(regexp = "^(https?://\\S+)?$", flags = Pattern.Flag.CASE_INSENSITIVE)

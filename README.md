@@ -225,7 +225,7 @@ The database columns have no zone and hold UTC, whatever zone the server runs in
 
 ## The contract
 
-[openapi.yaml](openapi.yaml) is what the API promises: paths, fields, limits and errors. It is generated from the code, so don't edit it by hand. When the code and the file differ, `./mvnw verify` rewrites the file and fails, and CI fails too and shows the difference. So a change of the API can't be merged without showing in the pull request.
+[openapi.yaml](openapi.yaml) is what the API promises: paths, fields, limits and errors. It is generated from the code, so don't edit it by hand. When the code and the file differ, `./mvnw verify` rewrites the file and fails, and CI fails too and shows the difference. So a changed path, field or limit shows in the pull request, or CI is red.
 
 When you change the API:
 
@@ -233,7 +233,7 @@ When you change the API:
 2. Read `git diff openapi.yaml`. Would it break a client that is already out there?
 3. If the change is meant, commit the file with the code.
 
-Paths, types and limits come from the controllers and records through [springdoc](https://springdoc.org). What they can't tell, such as the errors and the meaning of a field, is in `src/test/resources/openapi-notes.yaml`. The tests compare the answers they get with the file, so an error that it doesn't describe fails them. An answer that no test asks for is not checked.
+Paths, types and limits come from the controllers and records through [springdoc](https://springdoc.org). What they can't tell, such as the errors and the meaning of a field, is written by hand in `src/test/resources/openapi-notes.yaml`, so describe a new error there. The tests compare the answers they get with the file, and an answer that it doesn't describe fails them. An answer that no test asks for is not checked.
 
 springdoc is only in the tests. The deployed API doesn't contain it and doesn't serve the file.
 

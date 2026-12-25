@@ -34,7 +34,6 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
         ProblemDetail problem = Problem.of(HttpStatus.CONFLICT, "recipe_changed",
                 "The recipe has changed since the version this edit was made from.");
         problem.setProperty("current", ex.getCurrent());
-        problem.setProperty("hint", "x");
         return problem;
     }
 
