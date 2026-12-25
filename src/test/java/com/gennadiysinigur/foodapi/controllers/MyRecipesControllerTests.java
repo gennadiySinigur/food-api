@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -169,20 +170,75 @@ class MyRecipesControllerTests {
         mvc.perform(delete("/api/my-recipes/{id}/delete", id).with(ANA)).andExpect(status().isNoContent());
     }
 
-    @Test
-    void invalidRecipeIs400WithFieldErrors() throws Exception {
-        String invalid = """
-                {"title": " ", "imageAddress": "javascript:alert(1)", "ingredients": [], "steps": [""]}
-                """;
+    /** The site finds the field and the text for the user by these, in the user's language. */
+    @Nested
+    class InvalidRecipe {
+        @Test
+        void namesEachWrongFieldAndWhy() throws Exception {
+            String body = refused("""
+                    {"title": " ", "imageAddress": "javascript:alert(1)",
+                     "ingredients": [{"name": "Eggs"}, {"name": ""}], "steps": ["Whisk.", ""]}
+                    """);
 
-        mvc.perform(post("/api/my-recipes").with(ANA)
-                        .contentType(MediaType.APPLICATION_JSON).content(invalid))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.title").exists())
-                .andExpect(jsonPath("$.errors.imageAddress").exists())
-                .andExpect(jsonPath("$.errors.ingredients").exists())
-                .andExpect(jsonPath("$.errors['steps[0]']").exists());
-        org.assertj.core.api.Assertions.assertThat(repository.count()).isZero();
+            assertEquals(Set.of(
+                    Map.of("field", "title", "code", "required"),
+                    Map.of("field", "imageAddress", "code", "pattern"),
+                    Map.of("field", "ingredients[1].name", "code", "required"),
+                    Map.of("field", "steps[1]", "code", "required")
+            ), Set.copyOf(violations(body)));
+            assertEquals(0, repository.count());
+        }
+
+        @Test
+        void namesTheLargestSizeAllowed() throws Exception {
+            String ingredients = String.join(",", Collections.nCopies(101, "{\"name\": \"Eggs\"}"));
+            String body = refused("""
+                    {"title": "%s", "category": "%s", "imageAddress": "https://example.com/%s",
+                     "ingredients": [%s], "steps": ["%s"]}
+                    """.formatted("t".repeat(201), "c".repeat(61), "i".repeat(2048), ingredients, "s".repeat(4001)));
+
+            assertEquals(Set.of(
+                    Map.of("field", "title", "code", "size", "max", 200),
+                    Map.of("field", "category", "code", "size", "max", 60),
+                    Map.of("field", "imageAddress", "code", "size", "max", 2048),
+                    Map.of("field", "ingredients", "code", "size", "max", 100),
+                    Map.of("field", "steps[0]", "code", "size", "max", 4000)
+            ), Set.copyOf(violations(body)));
+        }
+
+        /** Two constraints fail for a missing list, but there is one thing to do. */
+        @Test
+        void namesAMissingFieldOnce() throws Exception {
+            List<Map<String, Object>> violations = violations(refused("{}"));
+
+            assertEquals(3, violations.size(), violations.toString());
+            assertEquals(Set.of(
+                    Map.of("field", "title", "code", "required"),
+                    Map.of("field", "ingredients", "code", "required"),
+                    Map.of("field", "steps", "code", "required")
+            ), Set.copyOf(violations));
+        }
+
+        /** The scheme of a link has no case, and the form accepts it too. */
+        @Test
+        void photoLinkMayStartWithCapitals() throws Exception {
+            mvc.perform(post("/api/my-recipes").with(ANA).contentType(MediaType.APPLICATION_JSON)
+                            .content(OMELETTE.replace("https://", "HTTPS://")))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.imageAddress").value("HTTPS://example.com/omelette.jpg"));
+        }
+
+        private String refused(String recipe) throws Exception {
+            return mvc.perform(post("/api/my-recipes").with(ANA)
+                            .contentType(MediaType.APPLICATION_JSON).content(recipe))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("recipe_invalid"))
+                    .andReturn().getResponse().getContentAsString();
+        }
+
+        private static List<Map<String, Object>> violations(String body) {
+            return com.jayway.jsonpath.JsonPath.read(body, "$.violations");
+        }
     }
 
     @Test
@@ -294,6 +350,7 @@ class MyRecipesControllerTests {
             put(id, recipe("From the phone", "Eggs", "Whisk."), 0).andExpect(status().isOk());
             put(id, recipe("From the laptop", "Milk", "Pour."), 0)
                     .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("recipe_changed"))
                     .andExpect(jsonPath("$.current.title").value("From the phone"))
                     .andExpect(jsonPath("$.current.ingredients[0].name").value("Eggs"))
                     .andExpect(jsonPath("$.current.steps[0]").value("Whisk."))

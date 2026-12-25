@@ -20,7 +20,7 @@ public record RecipeRequest(
         @NotBlank @Size(max = 200) String title,
         @Size(max = 60) String category,
         @Size(max = 2048)
-        @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http or https link")
+        @Pattern(regexp = "^(https?://\\S+)?$", flags = Pattern.Flag.CASE_INSENSITIVE)
         String imageAddress,
         @NotNull @NotEmpty @Size(max = 100) List<@NotNull @Valid IngredientDto> ingredients,
         @NotNull @NotEmpty @Size(max = 100) List<@NotBlank @Size(max = 4000) String> steps,

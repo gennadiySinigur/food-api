@@ -17,12 +17,13 @@ import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Every /api request except GET /api/health needs an Auth0 access token issued
- * for this API (issuer and audience are checked). Without one the API answers 401.
+ * for this API (issuer and audience are checked). Without one the API answers 401,
+ * see {@link LoginNeeded}.
  */
 @Configuration
 public class SecurityConfig {
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, LoginNeeded loginNeeded) throws Exception {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf.disable())
@@ -32,7 +33,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll())
-                .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()));
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(loginNeeded))
+                .oauth2ResourceServer(oauth -> oauth
+                        .authenticationEntryPoint(loginNeeded)
+                        .jwt(Customizer.withDefaults()));
         return http.build();
     }
 
