@@ -55,7 +55,7 @@ Settings are in `src/main/resources/application.properties`. Each one reads an e
 
 ### Auth0
 
-Every request to `/api/**` except `GET /api/health` needs an Auth0 access token in `Authorization: Bearer <token>`. The API checks the token's signature (keys from the tenant's JWKS), issuer, expiry and audience. Without a valid token it answers 401.
+Every request to `/api/**` except `GET /api/health` needs an Auth0 access token in `Authorization: Bearer <token>`. The API checks the token's signature (keys from the tenant's JWKS), issuer, expiry and audience. Without a valid token it answers 401, see [Errors](#errors).
 
 In Auth0, create an API (Applications → APIs) whose identifier equals `AUTH0_AUDIENCE`. The frontend asks for tokens with that audience.
 
@@ -95,7 +95,7 @@ The base path is `/api/my-recipes`. Recipes are personal: each user sees and cha
 
 The old paths `/add`, `/{id}/update` and `/{id}/delete` still work.
 
-A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link. An invalid body answers 400 with one message per field in `errors`.
+A recipe needs a title, at least one ingredient and at least one step. `imageAddress` must be an http(s) link.
 
 ### The list is short
 
@@ -110,7 +110,7 @@ A recipe needs a title, at least one ingredient and at least one step. `imageAdd
 Every recipe has a `version`: 0 when it is created, one more after each change. Send the version you started from in the body of a PUT. If the recipe has changed since, nothing is saved and the answer is 409 with the stored recipe in `current`:
 
 ```json
-{ "status": 409, "title": "Conflict", "detail": "...", "current": { "id": "...", "title": "...", "version": 3 } }
+{ "status": 409, "code": "recipe_changed", "title": "Conflict", "detail": "...", "current": { "id": "...", "title": "...", "version": 3 } }
 ```
 
 To save anyway, repeat the PUT with the version from `current`.
@@ -121,6 +121,38 @@ To save anyway, repeat the PUT with the version from `current`.
 - **DELETE** takes no version and deletes the recipe even if it has changed.
 
 The version is in the body and not in `ETag` and `If-Match`, because proxies may rewrite an `ETag` when they compress an answer.
+
+### Errors
+
+Every error is `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)) with a `code` that says what happened:
+
+```json
+{
+  "status": 400,
+  "code": "recipe_invalid",
+  "title": "Bad Request",
+  "detail": "The recipe is not valid.",
+  "violations": [
+    { "field": "ingredients", "code": "size", "max": 100 },
+    { "field": "steps[0]", "code": "required" }
+  ]
+}
+```
+
+| Status | `code` | What it means | What to do |
+| --- | --- | --- | --- |
+| 400 | `recipe_invalid` | The fields in `violations` are wrong | Correct them |
+| 400 | `body_unreadable` | The body is not JSON of the right shape | Fix the client |
+| 401 | `unauthorized` | No token, or it is no longer valid. `WWW-Authenticate` says why | Log in again |
+| 404 | `recipe_not_found` | No such recipe, or not yours | Treat it as deleted |
+| 409 | `recipe_changed` | The recipe has changed, see [Edits from two places](#edits-from-two-places) | Choose a version |
+| 500 | `internal_server_error` | The API failed | Try again |
+
+Any other error has its HTTP status as the `code`: `not_found` for an unknown path, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `bad_request`.
+
+A violation's `field` is a path in the request, such as `title` or `ingredients[2].name`. Its `code` is `required`, `size` (with the largest size allowed in `max`) or `pattern`.
+
+Decide by `code`, and expect new ones. `title` and `detail` are for developers and may change; the text for the user is up to the client.
 
 ### Example
 
@@ -147,9 +179,9 @@ The response is the saved recipe with a generated UUID, `createdDate`, `lastUpda
 ```
 src/main/java/com/gennadiysinigur/foodapi/
   configs/        CORS settings (origins from CORS_ALLOWED_ORIGINS)
-  security/       token check: issuer, audience, signature
+  security/       token check: issuer, audience, signature; the 401 answer
   controllers/    REST endpoints
-  web/            request and response bodies, error format
+  web/            request and response bodies, the error format and its codes
   services/       recipe logic, always scoped to the owner
   repositories/   Spring Data repository
   models/         MyRecipe entity with ordered ingredient lines and steps

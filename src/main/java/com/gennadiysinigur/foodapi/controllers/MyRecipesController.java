@@ -2,6 +2,7 @@ package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
+import com.gennadiysinigur.foodapi.web.RecipeNotFoundException;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
 import com.gennadiysinigur.foodapi.web.RecipeSummary;
@@ -40,11 +41,10 @@ public class MyRecipesController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<RecipeResponse> get(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+    public RecipeResponse get(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
         return service.get(user.getSubject(), id)
                 .map(RecipeResponse::from)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(RecipeNotFoundException::new);
     }
 
     /**
@@ -99,21 +99,21 @@ public class MyRecipesController {
      * answer was lost. An edit without a version always replaces.
      */
     @PutMapping({"/{id}", "/{id}/update"})
-    public ResponseEntity<RecipeResponse> update(
+    public RecipeResponse update(
             @AuthenticationPrincipal Jwt user,
             @PathVariable UUID id,
             @Valid @RequestBody RecipeRequest request
     ) {
         return service.update(user.getSubject(), id, request)
                 .map(RecipeResponse::from)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(RecipeNotFoundException::new);
     }
 
     @DeleteMapping({"/{id}", "/{id}/delete"})
-    public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
-        return service.delete(user.getSubject(), id)
-                ? ResponseEntity.status(HttpStatus.NO_CONTENT).build()
-                : ResponseEntity.notFound().build();
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Jwt user, @PathVariable UUID id) {
+        if (!service.delete(user.getSubject(), id)) {
+            throw new RecipeNotFoundException();
+        }
     }
 }
