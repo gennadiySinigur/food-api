@@ -20,6 +20,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,7 +35,7 @@ import static org.mockito.Mockito.when;
 @ImportTestcontainers(TestDatabase.class)
 class ApiErrorsTests {
     private static final String RECIPE = """
-            {"title": "Omelette", "ingredients": [{"name": "Eggs"}], "steps": ["Whisk."]}
+            {"title": "Omelette", "ingredients": [{"name": "Eggs"}], "steps": ["Whisk."], "version": 0}
             """;
 
     private final HttpClient http = HttpClient.newHttpClient();
@@ -57,7 +58,7 @@ class ApiErrorsTests {
 
     @Test
     void noToken() throws Exception {
-        HttpResponse<String> answer = send(request("/api/my-recipes"));
+        HttpResponse<String> answer = send(request("/api/v1/my-recipes"));
 
         assertProblem(answer, 401, "unauthorized");
         assertThat(answer.headers().firstValue("WWW-Authenticate")).get().asString().startsWith("Bearer");
@@ -65,7 +66,7 @@ class ApiErrorsTests {
 
     @Test
     void expiredToken() throws Exception {
-        HttpResponse<String> answer = send(request("/api/my-recipes", "expired"));
+        HttpResponse<String> answer = send(request("/api/v1/my-recipes", "expired"));
 
         assertProblem(answer, 401, "unauthorized");
         assertThat(answer.headers().firstValue("WWW-Authenticate")).get().asString()
@@ -74,12 +75,12 @@ class ApiErrorsTests {
 
     @Test
     void unknownRecipe() throws Exception {
-        String path = "/api/my-recipes/" + UUID.randomUUID();
+        String path = "/api/v1/my-recipes/" + UUID.randomUUID();
 
         assertProblem(send(request(path, "ana")), 404, "recipe_not_found");
         assertProblem(send(json(path).PUT(BodyPublishers.ofString(RECIPE))), 404, "recipe_not_found");
         assertProblem(send(request(path, "ana").DELETE()), 404, "recipe_not_found");
-        assertProblem(send(request("/api/my-recipes/not-a-uuid", "ana")), 404, "recipe_not_found");
+        assertProblem(send(request("/api/v1/my-recipes/not-a-uuid", "ana")), 404, "recipe_not_found");
     }
 
     /** Not the same as an unknown recipe: a client must not take a wrong address for a deleted recipe. */
@@ -90,9 +91,33 @@ class ApiErrorsTests {
         assertProblem(send(request("/error")), 404, "not_found");
     }
 
+    /**
+     * A tab with the code from before /api/v1 may still ask for these. It must not hear
+     * recipe_not_found: it would tell the user that the recipe is deleted.
+     */
+    @Test
+    void addressesFromBeforeV1() throws Exception {
+        String old = "/api/my-recipes";
+        String recipe = old + "/" + UUID.randomUUID();
+
+        for (String path : List.of(old, recipe)) {
+            assertProblem(send(request(path)), 401, "unauthorized");
+            assertProblem(send(request(path, "ana")), 404, "not_found");
+        }
+        for (String path : List.of(old, old + "/add")) {
+            assertProblem(send(json(path).POST(BodyPublishers.ofString(RECIPE))), 404, "not_found");
+        }
+        for (String path : List.of(recipe, recipe + "/update")) {
+            assertProblem(send(json(path).PUT(BodyPublishers.ofString(RECIPE))), 404, "not_found");
+        }
+        for (String path : List.of(recipe, recipe + "/delete")) {
+            assertProblem(send(request(path, "ana").DELETE()), 404, "not_found");
+        }
+    }
+
     @Test
     void wrongMethod() throws Exception {
-        HttpResponse<String> answer = send(request("/api/my-recipes", "ana").DELETE());
+        HttpResponse<String> answer = send(request("/api/v1/my-recipes", "ana").DELETE());
 
         assertProblem(answer, 405, "method_not_allowed");
         assertThat(answer.headers().firstValue("Allow")).get().asString().contains("GET", "POST");
@@ -100,36 +125,36 @@ class ApiErrorsTests {
 
     @Test
     void wrongContentType() throws Exception {
-        assertProblem(send(request("/api/my-recipes", "ana")
+        assertProblem(send(request("/api/v1/my-recipes", "ana")
                 .header("Content-Type", "text/plain").POST(BodyPublishers.ofString(RECIPE))),
                 415, "unsupported_media_type");
     }
 
     @Test
     void wrongAccept() throws Exception {
-        assertProblem(send(request("/api/my-recipes", "ana").header("Accept", "image/png")), 406, "not_acceptable");
+        assertProblem(send(request("/api/v1/my-recipes", "ana").header("Accept", "image/png")), 406, "not_acceptable");
     }
 
     @Test
     void unreadableBody() throws Exception {
-        assertProblem(send(json("/api/my-recipes").POST(BodyPublishers.ofString("{\"title\": "))),
+        assertProblem(send(json("/api/v1/my-recipes").POST(BodyPublishers.ofString("{\"title\": "))),
                 400, "body_unreadable");
     }
 
     @Test
     void malformedIdempotencyKey() throws Exception {
-        assertProblem(send(json("/api/my-recipes").header("Idempotency-Key", "oops")
+        assertProblem(send(json("/api/v1/my-recipes").header("Idempotency-Key", "oops")
                 .POST(BodyPublishers.ofString(RECIPE))), 400, "idempotency_key_invalid");
     }
 
     @Test
     void addressRefusedByTheFirewall() throws Exception {
-        assertProblem(send(request("/api/my-recipes;a=1", "ana")), 400, "bad_request");
+        assertProblem(send(request("/api/v1/my-recipes;a=1", "ana")), 400, "bad_request");
     }
 
     @Test
     void failureInAController() throws Exception {
-        HttpResponse<String> answer = send(HttpRequest.newBuilder(uri("/api/my-recipes"))
+        HttpResponse<String> answer = send(HttpRequest.newBuilder(uri("/api/v1/my-recipes"))
                 .header("Authorization", "Bearer breaks-the-database")
                 .header("Content-Type", "application/json")
                 .POST(BodyPublishers.ofString(RECIPE)));
@@ -141,7 +166,7 @@ class ApiErrorsTests {
     /** The token can't be checked, which doesn't mean that the user has to log in again. */
     @Test
     void failureInTheTokenCheck() throws Exception {
-        HttpResponse<String> answer = send(request("/api/my-recipes", "auth0-is-down"));
+        HttpResponse<String> answer = send(request("/api/v1/my-recipes", "auth0-is-down"));
 
         assertProblem(answer, 500, "internal_server_error");
         assertThat(answer.body()).doesNotContain("keys");

@@ -1,7 +1,6 @@
 package com.gennadiysinigur.foodapi.repositories;
 
 import com.gennadiysinigur.foodapi.models.MyRecipe;
-import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,8 +13,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface MyRecipeRepository extends JpaRepository<MyRecipe, UUID> {
-    List<RecipeSummary> findAllByOwnerIdOrderByCreatedDateDesc(String ownerId);
-
     /** The id decides between recipes of the same moment, so that the list has one order. */
     List<ListedRecipe> findByOwnerIdOrderByCreatedDateDescIdDesc(String ownerId, Limit limit);
 

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * Such a client (say, after a timeout while the server was waking up) sends
  * the same Idempotency-Key each time; the first request creates the recipe,
  * and a repeat updates that recipe with what it sent instead of making a copy.
- * If the repeat carries a version (0 is the recipe as created), a recipe
+ * The repeat carries a version (0 is the recipe as created), so a recipe
  * edited elsewhere since is not overwritten, see {@link MyRecipeService#update}.
  *
  * When two requests with one key arrive at once, neither is the later one.

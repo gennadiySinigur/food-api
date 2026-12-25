@@ -9,7 +9,6 @@ import com.gennadiysinigur.foodapi.web.RecipeChangedException;
 import com.gennadiysinigur.foodapi.web.RecipeList;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
-import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,12 +32,6 @@ public class MyRecipeService {
 
     public MyRecipeService(MyRecipeRepository repository) {
         this.repository = repository;
-    }
-
-    /** All recipes at once, for the old addresses. */
-    @Transactional(readOnly = true)
-    public List<RecipeSummary> list(String ownerId) {
-        return repository.findAllByOwnerIdOrderByCreatedDateDesc(ownerId);
     }
 
     /** @param after where the previous part ended, null for the first one. */
@@ -124,7 +117,7 @@ public class MyRecipeService {
         if (holds(recipe, request)) {
             return recipe;
         }
-        if (request.version() != null && request.version() != recipe.getVersion()) {
+        if (request.version() != recipe.getVersion()) {
             throw new RecipeChangedException(RecipeResponse.from(recipe));
         }
         apply(recipe, request);

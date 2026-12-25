@@ -47,7 +47,7 @@ paths:
         in the body, or two requests with one key arrive at once with different recipes, the answer is 409.
         A request with a key needs a `version`, 0 for a new recipe. Without it the answer is 400.
         Without the header every request creates a recipe.
-      parameters: &key
+      parameters:
         - name: Idempotency-Key
           description: A new random key for each new recipe, for example a UUID, and the same key for each repeat.
       responses:
@@ -58,7 +58,7 @@ paths:
               description: The address of the new recipe, without a host
               required: true
               schema: { type: string, format: uri-reference }
-          content: &recipe
+          content:
             application/json:
               schema: { $ref: "#/components/schemas/RecipeResponse" }
         "400": { $ref: "#/components/responses/RecipeKeyOrVersionInvalid" }
@@ -67,7 +67,7 @@ paths:
         default: { $ref: "#/components/responses/OtherError" }
 
   /api/v1/my-recipes/{id}:
-    get: &get
+    get:
       operationId: getRecipe
       summary: Get one recipe
       parameters: &id
@@ -93,85 +93,12 @@ paths:
         "404": { $ref: "#/components/responses/RecipeNotFound" }
         "409": { $ref: "#/components/responses/RecipeChanged" }
         default: { $ref: "#/components/responses/OtherError" }
-    delete: &delete
+    delete:
       operationId: deleteRecipe
       summary: Delete a recipe
       description: Takes no version and deletes the recipe even if it has changed.
       parameters: *id
       responses: *one-recipe
-
-  # The addresses from before /api/v1, for tabs that were opened before the site moved there.
-  /api/my-recipes:
-    get:
-      deprecated: true
-      operationId: listRecipesBeforeV1
-      summary: "Old address of GET /api/v1/my-recipes. Answers a bare array with every recipe"
-      responses:
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        default: { $ref: "#/components/responses/OtherError" }
-    post: &create-before-v1
-      deprecated: true
-      operationId: createRecipeBeforeV1
-      summary: "Old address of POST /api/v1/my-recipes. Works without a version"
-      description: |
-        A repeat with the same `Idempotency-Key` and no `version` replaces the recipe that the first request
-        created, whatever happened to it since. The rest is as in /api/v1.
-      parameters: *key
-      responses:
-        "201":
-          description: The recipe is created
-          headers:
-            Location:
-              description: The address of the new recipe
-              required: true
-              schema: { type: string, format: uri }
-          content: *recipe
-        "400": { $ref: "#/components/responses/RecipeOrKeyInvalid" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "409": { $ref: "#/components/responses/RecipeChanged" }
-        default: { $ref: "#/components/responses/OtherError" }
-
-  /api/my-recipes/{id}:
-    get:
-      <<: *get
-      deprecated: true
-      operationId: getRecipeBeforeV1
-      summary: "Old address of GET /api/v1/my-recipes/{id}"
-    put: &replace-before-v1
-      deprecated: true
-      operationId: replaceRecipeBeforeV1
-      summary: "Old address of PUT /api/v1/my-recipes/{id}. Works without a version"
-      description: |
-        Without a `version` the recipe is replaced whatever happened to it. The rest is as in /api/v1.
-      parameters: *id
-      responses:
-        "400": { $ref: "#/components/responses/RecipeInvalid" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/RecipeNotFound" }
-        "409": { $ref: "#/components/responses/RecipeChanged" }
-        default: { $ref: "#/components/responses/OtherError" }
-    delete: &delete-before-v1
-      <<: *delete
-      deprecated: true
-      operationId: deleteRecipeBeforeV1
-      summary: "Old address of DELETE /api/v1/my-recipes/{id}"
-
-  # Even older. They do the same as the ones above.
-  /api/my-recipes/add:
-    post:
-      <<: *create-before-v1
-      operationId: createRecipeOld
-      summary: "Older address of POST /api/my-recipes"
-  /api/my-recipes/{id}/update:
-    put:
-      <<: *replace-before-v1
-      operationId: replaceRecipeOld
-      summary: "Older address of PUT /api/my-recipes/{id}"
-  /api/my-recipes/{id}/delete:
-    delete:
-      <<: *delete-before-v1
-      operationId: deleteRecipeOld
-      summary: "Older address of DELETE /api/my-recipes/{id}"
 
 components:
   securitySchemes:
@@ -182,12 +109,12 @@ components:
       description: An Auth0 access token issued for this API
 
   responses:
-    RecipeInvalid:
-      description: The recipe or the body can't be used. Nothing is saved.
+    RecipeOrVersionInvalid:
+      description: The recipe or the body can't be used, or the version is missing. Nothing is saved.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
-          examples: &recipe-invalid
+          examples: &recipe-or-version-invalid
             recipe_invalid:
               summary: The fields in `violations` are wrong
               value:
@@ -205,28 +132,7 @@ components:
                 code: body_unreadable
                 title: Bad Request
                 detail: The request body could not be read.
-    RecipeOrKeyInvalid:
-      description: The recipe, the body or the key can't be used. Nothing is saved.
-      content:
-        application/problem+json:
-          schema: { $ref: "#/components/schemas/Problem" }
-          examples:
-            <<: *recipe-invalid
-            idempotency_key_invalid: &key-invalid
-              summary: The `Idempotency-Key` has the wrong form
-              value:
-                status: 400
-                code: idempotency_key_invalid
-                title: Bad Request
-                detail: The Idempotency-Key must be 8 to 64 Latin letters, digits and hyphens.
-    RecipeOrVersionInvalid:
-      description: The recipe or the body can't be used, or the version is missing. Nothing is saved.
-      content:
-        application/problem+json:
-          schema: { $ref: "#/components/schemas/Problem" }
-          examples:
-            <<: *recipe-invalid
-            version_required: &version-required
+            version_required:
               summary: The body has no `version`
               value:
                 status: 400
@@ -239,9 +145,14 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
           examples:
-            <<: *recipe-invalid
-            idempotency_key_invalid: *key-invalid
-            version_required: *version-required
+            <<: *recipe-or-version-invalid
+            idempotency_key_invalid:
+              summary: The `Idempotency-Key` has the wrong form
+              value:
+                status: 400
+                code: idempotency_key_invalid
+                title: Bad Request
+                detail: The Idempotency-Key must be 8 to 64 Latin letters, digits and hyphens.
     CursorInvalid:
       description: The cursor is not from an earlier answer
       content:
@@ -354,8 +265,7 @@ components:
     RecipeRequest:
       description: |
         Fields with other names are ignored without an error. So a typo in the name of an optional field
-        clears that field in a PUT. A typo in `version` answers 400 where /api/v1 needs it, and switches off
-        the check for other edits at the old addresses.
+        clears that field in a PUT. A typo in `version` counts as no version and answers 400 where it is needed.
 
         Spaces around a text are removed. A text of only spaces counts as empty.
       properties:
@@ -371,8 +281,7 @@ components:
           type: [integer, "null"]
           description: |
             The version of the recipe that the client changed, 0 for a new recipe.
-            /api/v1 needs it in a PUT, and in a POST with an `Idempotency-Key`.
-            At the old addresses the recipe is replaced without it whatever happened to it.
+            Needed in a PUT, and in a POST with an `Idempotency-Key`.
     IngredientDto:
       properties:
         measure:

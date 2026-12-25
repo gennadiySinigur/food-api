@@ -5,9 +5,6 @@ import com.gennadiysinigur.foodapi.openapi.DescribedAnswers;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -46,7 +43,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import static org.awaitility.Awaitility.await;
-import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.hasKey;
@@ -58,12 +54,15 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** End to end through security, validation and the database. */
+/**
+ * Creating, changing and deleting recipes, end to end through security, validation and the database.
+ * {@link MyRecipesV1ControllerTests} checks the list and where a version is required.
+ */
 @SpringBootTest
 @ImportTestcontainers(TestDatabase.class)
 @AutoConfigureMockMvc
 @Import(DescribedAnswers.class)
-class MyRecipesControllerTests {
+class MyRecipesTests {
     private static final RequestPostProcessor ANA = jwt().jwt(j -> j.subject("auth0|ana"));
     private static final RequestPostProcessor BOB = jwt().jwt(j -> j.subject("auth0|bob"));
 
@@ -77,7 +76,8 @@ class MyRecipesControllerTests {
                 {"name": "Butter", "measure": "10 g"},
                 {"name": "Salt", "measure": ""}
               ],
-              "steps": ["Beat the eggs.", "Melt the butter.", "Cook for two minutes."]
+              "steps": ["Beat the eggs.", "Melt the butter.", "Cook for two minutes."],
+              "version": 0
             }
             """;
 
@@ -93,19 +93,11 @@ class MyRecipesControllerTests {
     }
 
     private String create(RequestPostProcessor user) throws Exception {
-        String body = mvc.perform(post("/api/my-recipes").with(user)
+        String body = mvc.perform(post("/api/v1/my-recipes").with(user)
                         .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return com.jayway.jsonpath.JsonPath.read(body, "$.id");
-    }
-
-    @Test
-    void withoutTokenEverythingIs401() throws Exception {
-        mvc.perform(get("/api/my-recipes")).andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/my-recipes").contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
-                .andExpect(status().isUnauthorized());
-        mvc.perform(delete("/api/my-recipes/{id}", UUID.randomUUID())).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -121,7 +113,7 @@ class MyRecipesControllerTests {
     void createKeepsOrderAndTrims() throws Exception {
         String id = create(ANA);
 
-        mvc.perform(get("/api/my-recipes/{id}", id).with(ANA))
+        mvc.perform(get("/api/v1/my-recipes/{id}", id).with(ANA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Omelette"))
                 .andExpect(jsonPath("$.ingredients[0].name").value("Eggs"))
@@ -134,29 +126,15 @@ class MyRecipesControllerTests {
     }
 
     @Test
-    void someoneElsesRecipeIsInvisible() throws Exception {
-        String id = create(ANA);
-
-        mvc.perform(get("/api/my-recipes").with(BOB)).andExpect(jsonPath("$", hasSize(0)));
-        mvc.perform(get("/api/my-recipes/{id}", id).with(BOB)).andExpect(status().isNotFound());
-        mvc.perform(put("/api/my-recipes/{id}", id).with(BOB)
-                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
-                .andExpect(status().isNotFound());
-        mvc.perform(delete("/api/my-recipes/{id}", id).with(BOB)).andExpect(status().isNotFound());
-
-        mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(1)));
-    }
-
-    @Test
     void updateReplacesIngredientsAndSteps() throws Exception {
         String id = create(ANA);
         String changed = """
                 {"title": "Cheese omelette",
                  "ingredients": [{"name": "Cheese", "measure": "50 g"}, {"name": "Eggs", "measure": "3"}],
-                 "steps": ["Grate the cheese.", "Cook."]}
+                 "steps": ["Grate the cheese.", "Cook."], "version": 0}
                 """;
 
-        mvc.perform(put("/api/my-recipes/{id}", id).with(ANA)
+        mvc.perform(put("/api/v1/my-recipes/{id}", id).with(ANA)
                         .contentType(MediaType.APPLICATION_JSON).content(changed))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Cheese omelette"))
@@ -171,21 +149,9 @@ class MyRecipesControllerTests {
         String first = create(ANA);
         String second = create(ANA);
 
-        mvc.perform(delete("/api/my-recipes/{id}", first).with(ANA)).andExpect(status().isNoContent());
-        mvc.perform(delete("/api/my-recipes/{id}", first).with(ANA)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/my-recipes/{id}", second).with(ANA)).andExpect(status().isOk());
-    }
-
-    @Test
-    void oldPathsStillWork() throws Exception {
-        mvc.perform(post("/api/my-recipes/add").with(ANA)
-                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
-                .andExpect(status().isCreated());
-        String id = repository.findAll().get(0).getId().toString();
-        mvc.perform(put("/api/my-recipes/{id}/update", id).with(ANA)
-                        .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
-                .andExpect(status().isOk());
-        mvc.perform(delete("/api/my-recipes/{id}/delete", id).with(ANA)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/v1/my-recipes/{id}", first).with(ANA)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/v1/my-recipes/{id}", first).with(ANA)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/my-recipes/{id}", second).with(ANA)).andExpect(status().isOk());
     }
 
     /** The site finds the field and the text for the user by these, in the user's language. */
@@ -240,14 +206,14 @@ class MyRecipesControllerTests {
         /** The scheme of a link has no case, and the form accepts it too. */
         @Test
         void photoLinkMayStartWithCapitals() throws Exception {
-            mvc.perform(post("/api/my-recipes").with(ANA).contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(post("/api/v1/my-recipes").with(ANA).contentType(MediaType.APPLICATION_JSON)
                             .content(OMELETTE.replace("https://", "HTTPS://")))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.imageAddress").value("HTTPS://example.com/omelette.jpg"));
         }
 
         private String refused(String recipe) throws Exception {
-            return mvc.perform(post("/api/my-recipes").with(ANA)
+            return mvc.perform(post("/api/v1/my-recipes").with(ANA)
                             .contentType(MediaType.APPLICATION_JSON).content(recipe))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("recipe_invalid"))
@@ -261,17 +227,17 @@ class MyRecipesControllerTests {
 
     @Test
     void malformedIdIs404() throws Exception {
-        mvc.perform(get("/api/my-recipes/{id}", "not-a-uuid").with(ANA)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/my-recipes/{id}", "not-a-uuid").with(ANA)).andExpect(status().isNotFound());
     }
 
     @Test
     void retryWithSameIdempotencyKeyDoesNotDuplicate() throws Exception {
         String key = UUID.randomUUID().toString();
-        String first = mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+        String first = mvc.perform(post("/api/v1/my-recipes").with(ANA).header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        String second = mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+        String second = mvc.perform(post("/api/v1/my-recipes").with(ANA).header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON).content(OMELETTE.replace("Omelette", "Fluffy omelette")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Fluffy omelette"))
@@ -279,25 +245,25 @@ class MyRecipesControllerTests {
 
         String id = com.jayway.jsonpath.JsonPath.read(first, "$.id");
         org.junit.jupiter.api.Assertions.assertEquals(id, com.jayway.jsonpath.JsonPath.read(second, "$.id"));
-        mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(get("/api/v1/my-recipes").with(ANA)).andExpect(jsonPath("$.items", hasSize(1)));
     }
 
     @Test
     void idempotencyKeysArePerUser() throws Exception {
         String key = UUID.randomUUID().toString();
         for (RequestPostProcessor user : new RequestPostProcessor[]{ANA, BOB}) {
-            mvc.perform(post("/api/my-recipes").with(user).header("Idempotency-Key", key)
+            mvc.perform(post("/api/v1/my-recipes").with(user).header("Idempotency-Key", key)
                             .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
                     .andExpect(status().isCreated());
         }
-        mvc.perform(get("/api/my-recipes").with(BOB)).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(get("/api/v1/my-recipes").with(BOB)).andExpect(jsonPath("$.items", hasSize(1)));
     }
 
     /** Saving without the key would leave the client sure that a repeat is safe. */
     @ParameterizedTest
     @ValueSource(strings = {"", "short", "not a key at all", "under_score", "0123456789012345678901234567890123456789012345678901234567890123x"})
     void malformedIdempotencyKeyIsRefused(String key) throws Exception {
-        mvc.perform(post("/api/my-recipes").with(ANA).header("Idempotency-Key", key)
+        mvc.perform(post("/api/v1/my-recipes").with(ANA).header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("idempotency_key_invalid"));
@@ -308,7 +274,7 @@ class MyRecipesControllerTests {
     void createWithoutKeyStillMakesNewRecipes() throws Exception {
         create(ANA);
         create(ANA);
-        mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(2)));
+        mvc.perform(get("/api/v1/my-recipes").with(ANA)).andExpect(jsonPath("$.items", hasSize(2)));
     }
 
     /** A date without a zone is read by browsers as the user's local time. */
@@ -372,7 +338,7 @@ class MyRecipesControllerTests {
         /** Otherwise a client that compares dates would take its own new recipe for a changed one. */
         @Test
         void areTheSameInTheAnswerToACreateAndLater() throws Exception {
-            String created = mvc.perform(post("/api/my-recipes").with(ANA)
+            String created = mvc.perform(post("/api/v1/my-recipes").with(ANA)
                             .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
                     .andReturn().getResponse().getContentAsString();
 
@@ -385,67 +351,9 @@ class MyRecipesControllerTests {
         }
 
         private String recipe(String id) throws Exception {
-            return mvc.perform(get("/api/my-recipes/{id}", id).with(ANA))
+            return mvc.perform(get("/api/v1/my-recipes/{id}", id).with(ANA))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
-        }
-    }
-
-    /** The list carries only what the site shows in it; the whole recipe comes from its own address. */
-    @Nested
-    class ListOfRecipes {
-        @Autowired
-        private EntityManagerFactory entityManagerFactory;
-
-        @Test
-        void takesOneQueryHoweverManyRecipesThereAre() throws Exception {
-            Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-            List<Long> queries = new ArrayList<>();
-            for (int count : new int[]{0, 1, 5}) {
-                while (repository.count() < count) {
-                    create(ANA);
-                }
-                statistics.setStatisticsEnabled(true);
-                statistics.clear();
-                try {
-                    list(ANA).andExpect(jsonPath("$", hasSize(count)));
-                    queries.add(statistics.getPrepareStatementCount());
-                } finally {
-                    statistics.setStatisticsEnabled(false);
-                }
-            }
-
-            assertEquals(List.of(1L, 1L, 1L), queries, "queries for 0, 1 and 5 recipes");
-        }
-
-        @Test
-        void carriesOnlyWhatTheListShows() throws Exception {
-            String id = create(ANA);
-
-            String body = list(ANA)
-                    .andExpect(jsonPath("$[0].id").value(id))
-                    .andExpect(jsonPath("$[0].title").value("Omelette"))
-                    .andExpect(jsonPath("$[0].category").value("Breakfast"))
-                    .andExpect(jsonPath("$[0].imageAddress").value("https://example.com/omelette.jpg"))
-                    .andReturn().getResponse().getContentAsString();
-
-            Map<String, Object> first = com.jayway.jsonpath.JsonPath.read(body, "$[0]");
-            assertEquals(Set.of("id", "title", "category", "imageAddress"), first.keySet());
-        }
-
-        @Test
-        void isNewestFirstAndHoldsOnlyTheUsersOwn() throws Exception {
-            String first = create(ANA);
-            String second = create(ANA);
-            String bobs = create(BOB);
-            String third = create(ANA);
-
-            list(ANA).andExpect(jsonPath("$[*].id", contains(third, second, first)));
-            list(BOB).andExpect(jsonPath("$[*].id", contains(bobs)));
-        }
-
-        private ResultActions list(RequestPostProcessor user) throws Exception {
-            return mvc.perform(get("/api/my-recipes").with(user)).andExpect(status().isOk());
         }
     }
 
@@ -513,17 +421,6 @@ class MyRecipesControllerTests {
         }
 
         @Test
-        void editWithoutAVersionStillReplacesWhateverIsThere() throws Exception {
-            Object id = read(created(null, 0), "$.id");
-
-            put(id, recipe("New site", "Eggs", "Whisk."), 0).andExpect(status().isOk());
-            put(id, recipe("Old tab", "Milk", "Pour."), null)
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.title").value("Old tab"));
-            put(id, recipe("New site again", "Eggs", "Whisk."), 1).andExpect(status().isConflict());
-        }
-
-        @Test
         void repeatedCreateDoesNotReplaceALaterEdit() throws Exception {
             String key = UUID.randomUUID().toString();
             Object id = read(created(key, 0), "$.id");
@@ -546,8 +443,7 @@ class MyRecipesControllerTests {
             create(key, recipe("Fluffy omelette", "Eggs", "Whisk."), 0)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.title").value("Fluffy omelette"));
-            // Old tabs send no version.
-            create(key, recipe("Fluffier omelette", "Eggs", "Whisk."), null)
+            create(key, recipe("Fluffier omelette", "Eggs", "Whisk."), 1)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.title").value("Fluffier omelette"));
         }
@@ -561,16 +457,6 @@ class MyRecipesControllerTests {
             assertEquals(1, answers.stream().filter(s -> s == 200).count(), answers.toString());
             assertEquals(7, answers.stream().filter(s -> s == 409).count(), answers.toString());
             stored(id).andExpect(jsonPath("$.version").value(1));
-        }
-
-        @Test
-        void simultaneousEditsWithoutAVersionAllSucceed() throws Exception {
-            Object id = read(created(null, 0), "$.id");
-            List<Integer> answers = atOnce(8, n -> put(id, recipe("Edit " + n, "Eggs " + n, "Whisk."), null)
-                    .andReturn().getResponse().getStatus());
-
-            assertEquals(List.of(200), answers.stream().distinct().toList());
-            stored(id).andExpect(jsonPath("$.ingredients", hasSize(1)));
         }
 
         /** Neither text is the later one, so the client that wasn't saved has to hear about it. */
@@ -595,17 +481,6 @@ class MyRecipesControllerTests {
         }
 
         @Test
-        void simultaneousCreateFromAnOldTabIsRefusedAndNotLost() throws Exception {
-            String key = UUID.randomUUID().toString();
-            String withMilk = recipe("Omelette with milk", "Milk", "Pour.");
-
-            createWhileAnotherIsBeingSaved(key, withMilk, null).andExpect(status().isConflict());
-            create(key, withMilk, null)
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.title").value("Omelette with milk"));
-        }
-
-        @Test
         void simultaneousCreateWithTheSameTextIsARepeat() throws Exception {
             createWhileAnotherIsBeingSaved(UUID.randomUUID().toString(), recipe("Omelette", "Eggs", "Whisk."), 0)
                     .andExpect(status().isOk())
@@ -619,7 +494,7 @@ class MyRecipesControllerTests {
          * is stored but not committed, so this request doesn't see it, tries to
          * create the recipe too and waits for the database to choose.
          */
-        private ResultActions createWhileAnotherIsBeingSaved(String key, String recipe, Integer version)
+        private ResultActions createWhileAnotherIsBeingSaved(String key, String recipe, int version)
                 throws Exception {
             RecipeRequest omelette = new RecipeRequest("Omelette", null, null,
                     List.of(new RecipeRequest.IngredientDto("Eggs", null)), List.of("Whisk."), 0L);
@@ -635,26 +510,26 @@ class MyRecipesControllerTests {
             }
         }
 
-        private String created(String key, Integer version) throws Exception {
+        private String created(String key, int version) throws Exception {
             return create(key, recipe("Omelette", "Eggs", "Whisk."), version)
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.version").value(0))
                     .andReturn().getResponse().getContentAsString();
         }
 
-        private ResultActions create(String key, String recipe, Integer version) throws Exception {
-            var request = post("/api/my-recipes").with(ANA)
+        private ResultActions create(String key, String recipe, int version) throws Exception {
+            var request = post("/api/v1/my-recipes").with(ANA)
                     .contentType(MediaType.APPLICATION_JSON).content(withVersion(recipe, version));
             return mvc.perform(key == null ? request : request.header("Idempotency-Key", key));
         }
 
-        private ResultActions put(Object id, String recipe, Integer version) throws Exception {
-            return mvc.perform(MockMvcRequestBuilders.put("/api/my-recipes/{id}", id).with(ANA)
+        private ResultActions put(Object id, String recipe, int version) throws Exception {
+            return mvc.perform(MockMvcRequestBuilders.put("/api/v1/my-recipes/{id}", id).with(ANA)
                     .contentType(MediaType.APPLICATION_JSON).content(withVersion(recipe, version)));
         }
 
         private ResultActions stored(Object id) throws Exception {
-            return mvc.perform(get("/api/my-recipes/{id}", id).with(ANA)).andExpect(status().isOk());
+            return mvc.perform(get("/api/v1/my-recipes/{id}", id).with(ANA)).andExpect(status().isOk());
         }
 
         private static String recipe(String title, String ingredient, String step) {
@@ -663,8 +538,8 @@ class MyRecipesControllerTests {
                     """.formatted(title, ingredient, step);
         }
 
-        private static String withVersion(String recipe, Integer version) {
-            return version == null ? recipe : recipe.replaceFirst("\\{", "{\"version\": " + version + ", ");
+        private static String withVersion(String recipe, int version) {
+            return recipe.replaceFirst("\\{", "{\"version\": " + version + ", ");
         }
 
         private static Object read(String json, String path) {
