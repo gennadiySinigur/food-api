@@ -1,1 +1,295 @@
-{}
+# What openapi.yaml says beyond the code: the errors, and what a field means.
+# OpenApiFileTests adds this to what springdoc reads from the controllers and records.
+# A note can't change what the code says: a type, a limit or a path is changed in the code.
+
+info:
+  title: Food API
+  version: 0.0.1
+  description: |
+    Stores recipes. Recipes are personal: each user sees and changes only their own,
+    and someone else's recipe answers 404, as if it did not exist.
+
+    This file is generated from the code, see "The contract" in README.md. Don't edit it by hand.
+
+security:
+  - auth0: []
+
+paths:
+  /api/health:
+    get:
+      operationId: wakeServer
+      summary: Wake the server
+      description: Answers without a token and without touching the database.
+      security: []
+      responses:
+        default: { $ref: "#/components/responses/OtherError" }
+
+  /api/my-recipes:
+    get:
+      operationId: listRecipes
+      summary: List your recipes, newest first
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/OtherError" }
+    post: &create
+      operationId: createRecipe
+      summary: Create a recipe
+      description: |
+        With an `Idempotency-Key` the request can be repeated safely: a repeat updates the recipe
+        that the first request created and answers 200. If that recipe has changed since the `version`
+        in the body, or two requests with one key arrive at once with different recipes, the answer is 409.
+        Without the header every request creates a recipe.
+      parameters:
+        - name: Idempotency-Key
+          description: A new random key for each new recipe, for example a UUID, and the same key for each repeat.
+      responses:
+        "201":
+          description: The recipe is created
+          headers:
+            Location:
+              description: The address of the new recipe
+              required: true
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecipeResponse" }
+        "400": { $ref: "#/components/responses/RecipeOrKeyInvalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/RecipeChanged" }
+        default: { $ref: "#/components/responses/OtherError" }
+
+  /api/my-recipes/{id}:
+    get:
+      operationId: getRecipe
+      summary: Get one recipe
+      parameters: &id
+        - name: id
+          description: The recipe's id. One that is not a UUID answers 404 too.
+      responses: &one-recipe
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/RecipeNotFound" }
+        default: { $ref: "#/components/responses/OtherError" }
+    put: &replace
+      operationId: replaceRecipe
+      summary: Replace a recipe
+      description: |
+        The recipe becomes what the body says: an optional field that is left out is cleared.
+
+        With the `version` that the client started from, an edit made from an outdated recipe answers 409
+        and saves nothing. Without it the recipe is replaced whatever happened to it.
+        If the stored recipe already is what the body asks for, the answer is 200, so a repeat is safe.
+      parameters: *id
+      responses:
+        "400": { $ref: "#/components/responses/RecipeInvalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/RecipeNotFound" }
+        "409": { $ref: "#/components/responses/RecipeChanged" }
+        default: { $ref: "#/components/responses/OtherError" }
+    delete: &delete
+      operationId: deleteRecipe
+      summary: Delete a recipe
+      description: Takes no version and deletes the recipe even if it has changed.
+      parameters: *id
+      responses: *one-recipe
+
+  # The addresses from before the ones above. They do the same.
+  /api/my-recipes/add:
+    post:
+      <<: *create
+      deprecated: true
+      operationId: createRecipeOld
+      summary: "Old address of POST /api/my-recipes. Still works"
+  /api/my-recipes/{id}/update:
+    put:
+      <<: *replace
+      deprecated: true
+      operationId: replaceRecipeOld
+      summary: "Old address of PUT /api/my-recipes/{id}. Still works"
+  /api/my-recipes/{id}/delete:
+    delete:
+      <<: *delete
+      deprecated: true
+      operationId: deleteRecipeOld
+      summary: "Old address of DELETE /api/my-recipes/{id}. Still works"
+
+components:
+  securitySchemes:
+    auth0:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An Auth0 access token issued for this API
+
+  responses:
+    RecipeInvalid:
+      description: The recipe or the body can't be used. Nothing is saved.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          examples: &recipe-invalid
+            recipe_invalid:
+              summary: The fields in `violations` are wrong
+              value:
+                status: 400
+                code: recipe_invalid
+                title: Bad Request
+                detail: The recipe is not valid.
+                violations:
+                  - { field: ingredients, code: size, max: 100 }
+                  - { field: "steps[0]", code: required }
+            body_unreadable:
+              summary: The body is not JSON of the right shape
+              value:
+                status: 400
+                code: body_unreadable
+                title: Bad Request
+                detail: The request body could not be read.
+    RecipeOrKeyInvalid:
+      description: The recipe, the body or the key can't be used. Nothing is saved.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          examples:
+            <<: *recipe-invalid
+            idempotency_key_invalid:
+              summary: The `Idempotency-Key` has the wrong form
+              value:
+                status: 400
+                code: idempotency_key_invalid
+                title: Bad Request
+                detail: The Idempotency-Key must be 8 to 64 Latin letters, digits and hyphens.
+    Unauthorized:
+      description: No token, or it is no longer valid
+      headers:
+        WWW-Authenticate:
+          description: What is wrong with the token
+          required: true
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          examples:
+            unauthorized:
+              value:
+                status: 401
+                code: unauthorized
+                title: Unauthorized
+                detail: The request needs a valid access token.
+    RecipeNotFound:
+      description: No such recipe, or not yours
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          examples:
+            recipe_not_found:
+              value:
+                status: 404
+                code: recipe_not_found
+                title: Not Found
+                detail: There is no such recipe.
+    RecipeChanged:
+      description: The recipe has changed, or was created at the same moment with other content. Nothing is saved.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          examples:
+            recipe_changed:
+              summary: "`current` is the stored recipe. To save anyway, repeat the request with its version"
+              value:
+                status: 409
+                code: recipe_changed
+                title: Conflict
+                detail: The recipe has changed since the version this edit was made from.
+                current:
+                  id: 5f0c7c0e-6f0b-4f39-9a53-1f6d3c1b7a52
+                  title: Omelette
+                  category: Breakfast
+                  imageAddress: null
+                  ingredients:
+                    - { name: Eggs, measure: "3" }
+                  steps: [Whisk the eggs.]
+                  createdDate: "2026-12-24T14:05:11.482913Z"
+                  lastUpdatedDate: "2026-12-25T09:30:00Z"
+                  version: 3
+    OtherError:
+      description: |
+        Any other error. Its `code` is the name of its HTTP status, such as `internal_server_error`,
+        `method_not_allowed`, `not_acceptable` or `unsupported_media_type`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Problem:
+      type: object
+      description: The one format of all errors, RFC 9457 with a `code`.
+      required: [status, code, title, detail]
+      properties:
+        status: { type: integer, format: int32 }
+        code:
+          type: string
+          description: What happened. Decide by it, and expect new ones.
+        title: { type: string, description: For developers. May change. }
+        detail: { type: string, description: For developers. May change. }
+        instance: { type: string, description: The path of the request }
+        violations:
+          type: array
+          description: What is wrong with the recipe. Only with `recipe_invalid`.
+          items: { $ref: "#/components/schemas/Violation" }
+        current:
+          $ref: "#/components/schemas/RecipeResponse"
+          description: The recipe as it is stored now. Only with `recipe_changed`.
+    Violation:
+      type: object
+      required: [field, code]
+      properties:
+        field:
+          type: string
+          description: "A path in the request, such as `title` or `ingredients[2].name`"
+        code:
+          type: string
+          description: "`required`, `size` or `pattern`. Expect new ones."
+        max:
+          type: integer
+          format: int32
+          description: The largest size allowed. Only with `size`.
+
+    RecipeRequest:
+      description: |
+        Fields with other names are ignored without an error. So a typo in the name of an optional field
+        clears that field in a PUT, and a typo in `version` switches off the check for other edits.
+
+        Spaces around a text are removed. A text of only spaces counts as empty.
+      properties:
+        category: &category
+          type: [string, "null"]
+          description: |
+            Any text. The site translates the English names of TheMealDB's categories, such as `Breakfast`,
+            and shows other names as they are.
+        imageAddress:
+          type: [string, "null"]
+          description: An http(s) link
+        version:
+          type: [integer, "null"]
+          description: |
+            The version of the recipe that the client changed, 0 for a new recipe.
+            Without it the recipe is replaced whatever happened to it.
+    IngredientDto:
+      properties:
+        measure:
+          type: [string, "null"]
+          description: Free text, such as `10 g`
+    RecipeResponse:
+      required: [id, title, category, imageAddress, ingredients, steps, createdDate, lastUpdatedDate, version]
+      properties:
+        category: *category
+        imageAddress: &image { type: [string, "null"] }
+        createdDate: { description: A moment in UTC }
+        lastUpdatedDate: { description: A moment in UTC }
+        version: { description: "0 when the recipe is created, one more after each change" }
+    RecipeSummary:
+      description: A recipe in the list. For the rest, get the recipe by its id.
+      required: [id, title, category, imageAddress]
+      properties:
+        category: *category
+        imageAddress: *image

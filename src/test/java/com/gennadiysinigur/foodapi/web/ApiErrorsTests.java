@@ -1,6 +1,7 @@
 package com.gennadiysinigur.foodapi.web;
 
 import com.gennadiysinigur.foodapi.TestDatabase;
+import com.gennadiysinigur.foodapi.openapi.DescribedAnswers;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -173,7 +174,11 @@ class ApiErrorsTests {
     }
 
     private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
-        return http.send(request.build(), BodyHandlers.ofString());
+        HttpResponse<String> answer = http.send(request.build(), BodyHandlers.ofString());
+        DescribedAnswers.assertDescribed(
+                answer.request().method(), answer.request().uri().getPath(), answer.statusCode(),
+                name -> answer.headers().firstValue(name).orElse(null), answer.body());
+        return answer;
     }
 
     private static Jwt token(String subject) {

@@ -5,15 +5,26 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import com.gennadiysinigur.foodapi.TestDatabase;
+import com.gennadiysinigur.foodapi.controllers.MyRecipesController;
+import com.gennadiysinigur.foodapi.web.RecipeRequest;
+import jakarta.validation.Validator;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.metadata.ElementDescriptor;
+import jakarta.validation.metadata.PropertyDescriptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.yaml.snakeyaml.Yaml;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.fail;
@@ -21,18 +32,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Keeps openapi.yaml equal to the code. springdoc reads the addresses, types
- * and limits from the controllers and records; openapi-notes.yaml adds what
- * they can't tell, such as the errors and the meaning of a field.
+ * Keeps openapi.yaml equal to the code. springdoc reads the paths, types and
+ * limits from the controllers and records; openapi-notes.yaml adds what they
+ * can't tell, such as the errors and the meaning of a field.
  */
 @SpringBootTest(properties = "springdoc.api-docs.enabled=true")
 @ImportTestcontainers(TestDatabase.class)
 @AutoConfigureMockMvc
 class OpenApiFileTests {
-    private static final Path FILE = Path.of("openapi.yaml");
+    static final Path FILE = Path.of("openapi.yaml");
     private static final Path NOTES = Path.of("src/test/resources/openapi-notes.yaml");
 
-    /** The order of methods and fields in a class is up to the JVM, so the keys are sorted. */
+    /** The keys are sorted, because the JVM promises no order of the methods in a class. */
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
             .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
@@ -44,16 +55,19 @@ class OpenApiFileTests {
     @Autowired
     private MockMvc mvc;
 
+    @Autowired
+    private Validator validator;
+
     @Test
     void openApiFileIsWhatTheCodeSays() throws Exception {
         Map<String, Object> description = fromCode();
-        OpenApiNotes.add(YAML.readValue(NOTES.toFile(), new TypeReference<>() {}), description);
+        OpenApiNotes.add(new Yaml().load(Files.readString(NOTES)), description);
         String expected = YAML.writeValueAsString(description);
 
         if (!expected.equals(Files.readString(FILE))) {
             Files.writeString(FILE, expected);
-            fail("The API is not what openapi.yaml says. The file is now rewritten from the code: "
-                    + "if the change is meant, commit it.");
+            fail("openapi.yaml did not match the code and has been rewritten from it. "
+                    + "Look at the change: if the API was meant to change so, commit the file.");
         }
     }
 
@@ -64,6 +78,62 @@ class OpenApiFileTests {
         // A made-up title and the address of the test.
         description.remove("info");
         description.remove("servers");
+
+        Object key = ReflectionTestUtils.getField(MyRecipesController.class, "KEY");
+        map(description, "paths").values().forEach(path -> asMap(path).values().stream()
+                .map(OpenApiFileTests::asMap)
+                .forEach(operation -> {
+                    // springdoc numbers the ids when a method has two paths; the notes give better ones.
+                    operation.remove("operationId");
+                    for (Object parameter : (List<?>) operation.getOrDefault("parameters", List.of())) {
+                        if (asMap(parameter).get("name").equals("Idempotency-Key")) {
+                            map(asMap(parameter), "schema").put("pattern", "^" + key + "$");
+                        }
+                    }
+                }));
+
+        Map<String, Object> schemas = map(description, "components", "schemas");
+        for (Class<?> body : List.of(RecipeRequest.class, RecipeRequest.IngredientDto.class)) {
+            Map<String, Object> fields = map(schemas, body.getSimpleName(), "properties");
+            for (PropertyDescriptor field : validator.getConstraintsForClass(body).getConstrainedProperties()) {
+                Map<String, Object> schema = asMap(fields.get(field.getPropertyName()));
+                addConstraints(field, schema);
+                field.getConstrainedContainerElementTypes()
+                        .forEach(element -> addConstraints(element, map(schema, "items")));
+            }
+        }
         return description;
+    }
+
+    /** What springdoc leaves out or gets wrong: it takes the smallest size from @Size alone, and ignores flags. */
+    private static void addConstraints(ElementDescriptor element, Map<String, Object> schema) {
+        element.getConstraintDescriptors().forEach(constraint -> {
+            switch (constraint.getAnnotation()) {
+                case NotBlank _ -> {
+                    schema.put("minLength", 1);
+                    schema.put("pattern", "\\S");
+                }
+                case NotEmpty _ -> schema.put("minItems", 1);
+                case Pattern pattern when List.of(pattern.flags()).contains(Pattern.Flag.CASE_INSENSITIVE) ->
+                        // OpenAPI has no flags: "http" becomes "[hH][tT][tT][pP]", and "\S" stays.
+                        schema.put("pattern", java.util.regex.Pattern.compile("(?<!\\\\)[a-z]")
+                                .matcher(pattern.regexp())
+                                .replaceAll(letter -> "[" + letter.group() + letter.group().toUpperCase() + "]"));
+                default -> {
+                }
+            }
+        });
+    }
+
+    private static Map<String, Object> map(Map<String, Object> from, String... keys) {
+        for (String key : keys) {
+            from = asMap(from.get(key));
+        }
+        return from;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return (Map<String, Object>) value;
     }
 }

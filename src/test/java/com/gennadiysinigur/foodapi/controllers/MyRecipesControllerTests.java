@@ -1,6 +1,7 @@
 package com.gennadiysinigur.foodapi.controllers;
 
 import com.gennadiysinigur.foodapi.TestDatabase;
+import com.gennadiysinigur.foodapi.openapi.DescribedAnswers;
 import com.gennadiysinigur.foodapi.repositories.MyRecipeRepository;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -60,6 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @ImportTestcontainers(TestDatabase.class)
 @AutoConfigureMockMvc
+@Import(DescribedAnswers.class)
 class MyRecipesControllerTests {
     private static final RequestPostProcessor ANA = jwt().jwt(j -> j.subject("auth0|ana"));
     private static final RequestPostProcessor BOB = jwt().jwt(j -> j.subject("auth0|bob"));
