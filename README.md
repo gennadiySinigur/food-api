@@ -231,15 +231,6 @@ A client shows them in the user's own time zone; in JavaScript `new Date(created
 
 The database columns have no zone and hold UTC, whatever zone the server runs in.
 
-### The old addresses
-
-Before v1 the base path was `/api/my-recipes`. It still works, for tabs that were opened before the site moved to v1, and will be removed later. It works on the same recipes and differs in two ways:
-
-- **The list is a bare array** with every recipe, however many there are.
-- **`version` is optional.** A PUT without it, or a repeat of a POST, replaces the recipe whatever happened to it.
-
-The even older paths `/add`, `/{id}/update` and `/{id}/delete` under it work too. All of them are marked `deprecated` in `openapi.yaml`.
-
 ## The contract
 
 [openapi.yaml](openapi.yaml) is what the API promises: paths, fields, limits and errors. It is generated from the code, so don't edit it by hand. When the code and the file differ, `./mvnw verify` rewrites the file and fails, and CI fails too and shows the difference. So a changed path, field or limit shows in the pull request, or CI is red.
