@@ -1,14 +1,12 @@
 package com.gennadiysinigur.foodapi.controllers;
 
-import com.gennadiysinigur.foodapi.models.MyRecipe;
 import com.gennadiysinigur.foodapi.services.MyRecipeService;
-import com.gennadiysinigur.foodapi.web.IdempotencyKeyInvalidException;
+import com.gennadiysinigur.foodapi.services.SafeCreate;
 import com.gennadiysinigur.foodapi.web.RecipeNotFoundException;
 import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import com.gennadiysinigur.foodapi.web.RecipeResponse;
 import com.gennadiysinigur.foodapi.web.RecipeSummary;
 import jakarta.validation.Valid;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -17,23 +15,24 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
- * The signed-in user's own recipes. Every request needs an Auth0 access token;
- * the owner is the token's subject.
+ * The addresses from before {@link MyRecipesV1Controller}, for tabs that were
+ * opened before the site moved there. They differ in two ways: the list is a
+ * bare array with every recipe, and a change without a version is accepted.
  *
- * The old paths (/add, /{id}/update, /{id}/delete) still work.
+ * The even older paths (/add, /{id}/update, /{id}/delete) still work too.
  */
 @RestController
 @RequestMapping("/api/my-recipes")
 public class MyRecipesController {
     private final MyRecipeService service;
+    private final SafeCreate safeCreate;
 
-    public MyRecipesController(MyRecipeService service) {
+    public MyRecipesController(MyRecipeService service, SafeCreate safeCreate) {
         this.service = service;
+        this.safeCreate = safeCreate;
     }
 
     @GetMapping
@@ -48,57 +47,23 @@ public class MyRecipesController {
                 .orElseThrow(RecipeNotFoundException::new);
     }
 
-    /**
-     * A client that may retry (say, after a timeout while the server was
-     * waking up) sends the same Idempotency-Key each time; the first request
-     * creates the recipe, and a repeat updates that recipe with what it sent
-     * and returns it with 200 instead of making a copy. If the repeat carries
-     * a version (0 is the recipe as created), a recipe edited elsewhere since
-     * is not overwritten, see {@link #update}.
-     *
-     * When two requests with one key arrive at once, neither is the later one.
-     * One creates the recipe; the other gets 200 if it sent the same, and
-     * otherwise 409 with the stored recipe, as nothing of it was saved.
-     */
+    /** See {@link SafeCreate} for a request with an Idempotency-Key. */
     @PostMapping({"", "/add"})
     public ResponseEntity<RecipeResponse> create(
             @AuthenticationPrincipal Jwt user,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody RecipeRequest request
     ) {
-        String owner = user.getSubject();
-        String key = validKey(idempotencyKey);
-        // The user may have edited the form before retrying: keep what they sent last.
-        Optional<MyRecipe> earlier = service.updateCreated(owner, key, request);
-        if (earlier.isPresent()) {
-            return ResponseEntity.ok(RecipeResponse.from(earlier.get()));
+        SafeCreate.Result result = safeCreate.create(user.getSubject(), idempotencyKey, request);
+        RecipeResponse recipe = RecipeResponse.from(result.recipe());
+        if (!result.created()) {
+            return ResponseEntity.ok(recipe);
         }
-        MyRecipe recipe;
-        try {
-            recipe = service.create(owner, request, key);
-        } catch (DataIntegrityViolationException race) {
-            // The same key arrived twice at once; the other request won.
-            return service.findCreatedAtOnce(owner, key, request)
-                    .map(RecipeResponse::from)
-                    .map(ResponseEntity::ok)
-                    .orElseThrow(() -> race);
-        }
-        RecipeResponse created = RecipeResponse.from(recipe);
         return ResponseEntity
                 .created(ServletUriComponentsBuilder.fromCurrentContextPath()
-                        .path("/api/my-recipes/{id}").buildAndExpand(created.id()).toUri())
-                .body(created);
+                        .path("/api/my-recipes/{id}").buildAndExpand(recipe.id()).toUri())
+                .body(recipe);
     }
-
-    /** Keys are short opaque tokens such as UUIDs. A request may have none. */
-    private static String validKey(String key) {
-        if (key != null && !KEY.matcher(key).matches()) {
-            throw new IdempotencyKeyInvalidException();
-        }
-        return key;
-    }
-
-    private static final Pattern KEY = Pattern.compile("[A-Za-z0-9-]{8,64}");
 
     /**
      * Replaces the recipe. An edit made from an outdated version answers 409
