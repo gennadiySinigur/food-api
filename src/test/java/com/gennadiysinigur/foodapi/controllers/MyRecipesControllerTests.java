@@ -7,6 +7,7 @@ import com.gennadiysinigur.foodapi.web.RecipeRequest;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -24,11 +25,16 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -43,7 +49,9 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.hasKey;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -298,6 +306,86 @@ class MyRecipesControllerTests {
         create(ANA);
         create(ANA);
         mvc.perform(get("/api/my-recipes").with(ANA)).andExpect(jsonPath("$", hasSize(2)));
+    }
+
+    /** A date without a zone is read by browsers as the user's local time. */
+    @Nested
+    class Dates {
+        /** The clocks go forward here in the night to 29 March 2026: 02:30 does not exist on that day. */
+        private static final String CHISINAU = "Europe/Chisinau";
+
+        @Autowired
+        private JdbcTemplate jdbc;
+
+        private final TimeZone zone = TimeZone.getDefault();
+
+        @AfterEach
+        void restoreZone() {
+            TimeZone.setDefault(zone);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"UTC", CHISINAU})
+        void areTheMomentInUtcWhereverTheServerRuns(String serverZone) throws Exception {
+            TimeZone.setDefault(TimeZone.getTimeZone(serverZone));
+
+            Instant before = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            String id = create(ANA);
+            Instant after = Instant.now();
+
+            String recipe = recipe(id);
+            for (String field : List.of("createdDate", "lastUpdatedDate")) {
+                String date = com.jayway.jsonpath.JsonPath.read(recipe, "$." + field);
+                assertTrue(date.matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d{1,6})?Z"), date);
+                Instant moment = Instant.parse(date);
+                assertFalse(moment.isBefore(before) || moment.isAfter(after),
+                        "%s is not between %s and %s".formatted(date, before, after));
+            }
+            // The column has no zone, so what it holds must be UTC as well.
+            LocalDateTime stored = jdbc.queryForObject(
+                    "SELECT created_date::text FROM my_recipe WHERE id = ?",
+                    (row, i) -> LocalDateTime.parse(row.getString(1).replace(' ', 'T')), id);
+            assertEquals(Instant.parse(com.jayway.jsonpath.JsonPath.read(recipe, "$.createdDate")),
+                    stored.toInstant(ZoneOffset.UTC));
+        }
+
+        /** Servers in UTC wrote these before the API named the zone. */
+        @ParameterizedTest
+        @ValueSource(strings = {"UTC", CHISINAU})
+        void storedEarlierKeepTheirMoment(String serverZone) throws Exception {
+            String id = create(ANA);
+            jdbc.update("""
+                    UPDATE my_recipe SET created_date = '2026-03-29 02:30:00.123456',
+                                         last_updated_date = '2026-07-01 21:05:00'
+                    WHERE id = ?""", id);
+            TimeZone.setDefault(TimeZone.getTimeZone(serverZone));
+
+            String recipe = recipe(id);
+
+            assertEquals("2026-03-29T02:30:00.123456Z", com.jayway.jsonpath.JsonPath.read(recipe, "$.createdDate"));
+            assertEquals("2026-07-01T21:05:00Z", com.jayway.jsonpath.JsonPath.read(recipe, "$.lastUpdatedDate"));
+        }
+
+        /** Otherwise a client that compares dates would take its own new recipe for a changed one. */
+        @Test
+        void areTheSameInTheAnswerToACreateAndLater() throws Exception {
+            String created = mvc.perform(post("/api/my-recipes").with(ANA)
+                            .contentType(MediaType.APPLICATION_JSON).content(OMELETTE))
+                    .andReturn().getResponse().getContentAsString();
+
+            String later = recipe(com.jayway.jsonpath.JsonPath.read(created, "$.id"));
+
+            assertEquals((Object) com.jayway.jsonpath.JsonPath.read(created, "$.createdDate"),
+                    com.jayway.jsonpath.JsonPath.read(later, "$.createdDate"));
+            assertEquals((Object) com.jayway.jsonpath.JsonPath.read(created, "$.lastUpdatedDate"),
+                    com.jayway.jsonpath.JsonPath.read(later, "$.lastUpdatedDate"));
+        }
+
+        private String recipe(String id) throws Exception {
+            return mvc.perform(get("/api/my-recipes/{id}", id).with(ANA))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+        }
     }
 
     /** The list carries only what the site shows in it; the whole recipe comes from its own address. */
